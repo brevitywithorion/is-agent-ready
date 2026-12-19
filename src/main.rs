@@ -69,6 +69,13 @@ fn resolve(base: &Url, path: &str) -> Result<Url> {
     );
     Ok(u)
 }
+fn fingerprint(body: &[u8]) -> String {
+    let hex: String = Sha256::digest(body)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256:{hex}")
+}
 fn bounded(reader: impl Read) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     reader.take(LIMIT + 1).read_to_end(&mut body)?;
@@ -137,10 +144,8 @@ impl Audit {
                         .starts_with("/.well-known/agent-skills/")
                 {
                     let file = self.read(url, "*/*", None)?;
-                    info["firstDigestMatches"] = json!(
-                        file.status == 200
-                            && digest == format!("sha256:{:x}", Sha256::digest(&file.body))
-                    );
+                    info["firstDigestMatches"] =
+                        json!(file.status == 200 && digest == fingerprint(&file.body));
                 }
             }
         }
@@ -508,6 +513,13 @@ mod tests {
         assert!(ask("https://example.com --msp").is_err());
         assert!(ask("example.com").is_err());
         assert!(ask("").is_err());
+    }
+    #[test]
+    fn fingerprint_is_lowercase_hex() {
+        assert_eq!(
+            fingerprint(b"abc"),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
     #[test]
     fn body_limit() {

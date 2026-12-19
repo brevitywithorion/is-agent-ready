@@ -8,7 +8,7 @@ Bug reports and fixes are welcome.
 
 ## Set up
 
-You need stable Rust. On Linux you also need the OpenSSL headers (`libssl-dev` on Debian and Ubuntu).
+You need stable Rust and a C compiler.
 
 ```sh
 cargo fmt --check
