@@ -1,0 +1,7 @@
+$ORIGIN erkamyaman.dev.
+_index._agents 1 IN SVCB 1 erkamyaman.dev. alpn="h3,h2" port=443
+_index._agents 1 IN TXT "well-known=ai-catalog.json"
+public-mcp 1 IN SVCB 1 erkamyaman.dev. alpn="h3,h2" port=443
+public-mcp 1 IN TXT "proto=mcp" "path=/mcp"
+_mcp._agents 1 IN SVCB 0 public-mcp.erkamyaman.dev.
+_entries._agents 1 IN SVCB 1 erkamyaman.dev. alpn="h3,h2" port=443

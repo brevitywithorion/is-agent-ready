@@ -1,0 +1,11 @@
+A: 104.21.48.13 172.67.175.182 
+AAAA: 2606:4700:3030::6815:300d 2606:4700:3030::ac43:afb6 
+MX: 10 smx.maillb.com. 
+NS: jaxson.ns.cloudflare.com. selah.ns.cloudflare.com. 
+TXT: "google-site-verification=5wxjRcou4Eq1xwXvFLtp6H2CXvzpG7j6aNP8RFQ1Soo" "v=spf1 a mx ip4:185.46.40.0/22 ~all" 
+CAA: 
+DS: 
+DNSKEY: 
+_dmarc: "v=DMARC1; p=quarantine; sp=none; rua=mailto:dmarcua@maillb.com; ruf=mailto:dmarcruf@maillb.com; fo=1; pct=50; rf=afrf; ri=86400;" 
+www:  104.21.48.13 172.67.175.182 
+mcp:  104.21.48.13 172.67.175.182 

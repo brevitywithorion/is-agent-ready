@@ -1,0 +1,517 @@
+mod dns;
+
+use anyhow::{Context, Result, bail, ensure};
+use reqwest::{
+    Url, Version,
+    blocking::Client,
+    header::{ACCEPT, HeaderMap},
+    redirect::Policy,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{io::Read, time::Duration};
+
+const LIMIT: u64 = 4_000_000;
+const DISCOVERY: [&str; 10] = [
+    "/robots.txt",
+    "/sitemap.xml",
+    "/llms.txt",
+    "/llms-full.txt",
+    "/.well-known/search?q=about",
+    "/.well-known/agent-readiness.json",
+    "/.well-known/api-catalog",
+    "/.well-known/ai-catalog.json",
+    "/.well-known/mcp/server-card.json",
+    "/.well-known/agent-skills/index.json",
+];
+struct Audit {
+    base: Url,
+    client: Client,
+}
+struct Reply {
+    status: u16,
+    version: Version,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+impl Reply {
+    fn header(&self, k: &str) -> &str {
+        self.headers
+            .get(k)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or_default()
+    }
+    fn mime(&self) -> &str {
+        self.header("content-type")
+    }
+    fn text(&self) -> std::borrow::Cow<'_, str> {
+        String::from_utf8_lossy(&self.body)
+    }
+    fn html(&self) -> bool {
+        let t = self.text();
+        let start = t
+            .trim_start()
+            .chars()
+            .take(10)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        start.starts_with("<html") || start.starts_with("<!doctype")
+    }
+}
+fn resolve(base: &Url, path: &str) -> Result<Url> {
+    let u = base.join(path)?;
+    ensure!(
+        matches!(u.scheme(), "http" | "https")
+            && u.origin() == base.origin()
+            && u.username().is_empty()
+            && u.password().is_none(),
+        "Expected same-origin HTTP(S) without credentials"
+    );
+    Ok(u)
+}
+fn bounded(reader: impl Read) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    reader.take(LIMIT + 1).read_to_end(&mut body)?;
+    ensure!(body.len() as u64 <= LIMIT, "Over 4MB scan limit");
+    Ok(body)
+}
+impl Audit {
+    fn read(&self, path: &str, accept: &str, msg: Option<Value>) -> Result<Reply> {
+        let u = resolve(&self.base, path)?;
+        let req = match msg {
+            Some(v) => self.client.post(u).json(&v),
+            None => self.client.get(u),
+        };
+        let r = req.header(ACCEPT, accept).send()?;
+        Ok(Reply {
+            status: r.status().as_u16(),
+            version: r.version(),
+            headers: r.headers().clone(),
+            body: bounded(r)?,
+        })
+    }
+    fn page(&self, path: &str) -> Result<Value> {
+        let h = self.read(path, "text/html", None)?;
+        let m = self.read(path, "text/markdown", None)?;
+        let again = self.read(path, "text/html,text/markdown;q=0", None)?;
+        let pat =
+            regex::Regex::new(r#"(?i)<([^>]+)>;\s*rel="?alternate"?;\s*type="?text/markdown"#)?;
+        let mut info = json!({"status":[h.status,m.status,again.status],"types":[h.mime(),m.mime(),again.mime()],"htmlRestored":again.mime().starts_with("text/html"),"markdown":m.status==200 && m.mime().starts_with("text/markdown") && !m.html(),"varies":m.header("vary").split(',').any(|s|s.trim().eq_ignore_ascii_case("accept")),"alternateMatches":false,"searchAdvertised":h.text().contains("agent:endpoint"),"webmcpHint":regex::Regex::new("(?i)webmcp|modelContext")?.is_match(&h.text())});
+        if m.headers.contains_key("content-signal") {
+            info["policy"] = json!(m.header("content-signal"))
+        }
+        for link in m.headers.get_all("link") {
+            if let Some(c) = pat.captures(link.to_str().unwrap_or_default()) {
+                let alt = &c[1];
+                info["alternate"] = json!(alt);
+                if resolve(&self.base, alt).is_ok() {
+                    let a = self.read(alt, "*/*", None)?;
+                    info["alternateMatches"] = json!(a.status == 200 && a.body == m.body)
+                }
+                break;
+            }
+        }
+        Ok(info)
+    }
+    fn discover(&self, path: &str) -> Result<Value> {
+        let r = self.read(path, "*/*", None)?;
+        let mut info = json!({"status":r.status,"type":r.mime()});
+        if r.status == 200 {
+            if r.html() {
+                info["warning"] = json!("HTML fallback")
+            } else if path.ends_with(".json") || path.ends_with("api-catalog") {
+                let v: Value = serde_json::from_slice(&r.body)?;
+                info["fields"] = json!(
+                    v.as_object()
+                        .context("Expected JSON object")?
+                        .keys()
+                        .take(12)
+                        .collect::<Vec<_>>()
+                );
+                let skill = &v["skills"][0];
+                if path.ends_with("agent-skills/index.json")
+                    && let (Some(url), Some(digest)) =
+                        (skill["url"].as_str(), skill["digest"].as_str())
+                    && resolve(&self.base, url)?
+                        .path()
+                        .starts_with("/.well-known/agent-skills/")
+                {
+                    let file = self.read(url, "*/*", None)?;
+                    info["firstDigestMatches"] = json!(
+                        file.status == 200
+                            && digest == format!("sha256:{:x}", Sha256::digest(&file.body))
+                    );
+                }
+            }
+        }
+        Ok(info)
+    }
+    // Explicit opt-in. No tool name, host or argument comes from remote content.
+    fn research(&self) -> Result<Value> {
+        let requests = match self.base.as_str() {
+            "https://erkamyaman.dev/" => vec![
+                ("list_events", json!({"scope":"upcoming"})),
+                ("list_events", json!({"scope":"past"})),
+                ("get_project_metrics", json!({})),
+            ],
+            "https://rustanything.ai/" => vec![
+                ("get_github_release", json!({})),
+                ("get_language_support", json!({"language":"Swift"})),
+            ],
+            _ => bail!("Research is only available for the two published sites"),
+        };
+        let mut results = Vec::new();
+        for (i, (name, args)) in requests.into_iter().enumerate() {
+            let msg = json!({
+                "jsonrpc":"2.0", "id":i+3, "method":"tools/call",
+                "params":{"name":name, "arguments":args}
+            });
+            let reply = self.read("/mcp", "application/json, text/event-stream", Some(msg))?;
+            let response: Value = serde_json::from_slice(&reply.body)?;
+            let data = &response["result"]["structuredContent"];
+            ensure!(
+                reply.status == 200
+                    && response["id"] == i + 3
+                    && data.is_object()
+                    && response["result"]["isError"] != true,
+                "{name} did not return a structured result"
+            );
+            results.push(json!({"tool":name,"arguments":args,"data":data}));
+        }
+        Ok(Value::Array(results))
+    }
+    fn mcp(&self) -> Result<Value> {
+        let rpc = |msg| self.read("/mcp", "application/json, text/event-stream", Some(msg));
+        let init:Value=serde_json::from_slice(&rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"is-agent-ready","version":"1"},"capabilities":{}}}))?.body)?;
+        let version = init["result"]["protocolVersion"]
+            .as_str()
+            .context("Initialization failed")?;
+        let notification =
+            rpc(json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}))?;
+        let listed: Value = serde_json::from_slice(
+            &rpc(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}))?.body,
+        )?;
+        let tools = listed["result"]["tools"]
+            .as_array()
+            .context("Missing tools")?
+            .iter()
+            .map(|t| &t["name"])
+            .collect::<Vec<_>>();
+        Ok(json!({"version":version,"notification":notification.status,"tools":tools}))
+    }
+    /// DNS-AID: the discovery records at two public resolvers, held against what the site serves.
+    fn dns(&self) -> Result<Value> {
+        let host = self.base.domain().context("DNS needs a domain name")?;
+        let mut views = Vec::new();
+        for (resolver, url) in dns::RESOLVERS {
+            let doh = dns::Doh {
+                client: &self.client,
+                url,
+            };
+            views.push((resolver, look(&doh, host)?));
+        }
+        let agree = views[0].1.seen == views[1].1.seen;
+        let first = views.swap_remove(0).1;
+        let mut issues = first.issues.clone();
+        if !agree {
+            issues.push("the two resolvers do not give the same records yet".into());
+        }
+        let home = self.read("/", "text/html", None)?;
+        let served = Served {
+            h2: home.version == Version::HTTP_2,
+            h3: home.header("alt-svc").contains("h3="),
+        };
+        let catalog = self.read("/.well-known/ai-catalog.json", "*/*", None)?;
+        let has_catalog = catalog.status == 200
+            && serde_json::from_slice::<Value>(&catalog.body)
+                .is_ok_and(|v| v["entries"].as_array().is_some_and(|e| !e.is_empty()));
+        let card: Value = self
+            .read("/.well-known/mcp/server-card.json", "*/*", None)
+            .ok()
+            .filter(|r| r.status == 200)
+            .and_then(|r| serde_json::from_slice(&r.body).ok())
+            .unwrap_or_default();
+        issues.extend(matches_site(
+            &first,
+            host,
+            &served,
+            has_catalog,
+            card["transport"]["endpoint"].as_str(),
+        ));
+        Ok(json!({
+            "found": !first.entries.is_empty(),
+            "ok": !first.entries.is_empty() && issues.is_empty(),
+            "entries": first.seen,
+            "issues": issues,
+            "resolvers": dns::RESOLVERS.map(|(name, _)| name),
+            "resolversAgree": agree,
+            "dnssecValidated": !first.entries.is_empty() && first.entries.iter().all(|e| e.signed),
+            "served": {"h2": served.h2, "h3Advertised": served.h3, "catalog": has_catalog},
+        }))
+    }
+}
+struct Served {
+    h2: bool,
+    h3: bool,
+}
+struct View {
+    entries: Vec<dns::Entry>,
+    seen: Value,
+    issues: Vec<String>,
+}
+const ENTRY_POINTS: [&str; 4] = ["_index", "_mcp", "_a2a", "_entries"];
+fn look(dns: &impl dns::Lookup, host: &str) -> Result<View> {
+    let (mut entries, mut seen, mut issues) = (Vec::new(), json!({}), Vec::new());
+    for label in ENTRY_POINTS {
+        let name = format!("{label}._agents.{host}");
+        let Some(e) = dns::entry(dns, &name)? else {
+            seen[&name] = Value::Null;
+            continue;
+        };
+        seen[&name] = e.json();
+        issues.extend(e.issues.iter().cloned());
+        if matches!(label, "_index" | "_entries") {
+            issues.extend(dns::index_issues(&e));
+        }
+        entries.push(e);
+    }
+    Ok(View {
+        entries,
+        seen,
+        issues,
+    })
+}
+fn matches_site(
+    view: &View,
+    host: &str,
+    served: &Served,
+    has_catalog: bool,
+    endpoint: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for e in &view.entries {
+        let label = e.name.split('.').next().unwrap_or_default();
+        for r in &e.service {
+            let target = if r.target == "." {
+                &e.owner
+            } else {
+                r.target.trim_end_matches('.')
+            };
+            if target != host {
+                out.push(format!(
+                    "{}: {target} is another host and was not checked",
+                    e.name
+                ));
+                continue;
+            }
+            for a in r.alpn().unwrap_or_default() {
+                if (a == "h2" && !served.h2) || (a == "h3" && !served.h3) {
+                    out.push(format!(
+                        "{}: {a} is in DNS but the site does not offer it",
+                        e.name
+                    ));
+                }
+            }
+            if matches!(label, "_index" | "_entries") && !has_catalog {
+                out.push(format!("{}: the site has no readable catalog", e.name));
+            }
+        }
+        if label == "_mcp" {
+            let url = e.hints.get("path").map(|p| format!("https://{host}{p}"));
+            match (url, endpoint) {
+                (_, None) => out.push(format!("{}: the site has no MCP server card", e.name)),
+                (Some(url), Some(card)) if url != card => out.push(format!(
+                    "{}: DNS gives {url}, the server card gives {card}",
+                    e.name
+                )),
+                _ => {}
+            }
+        }
+        if label == "_a2a" {
+            out.push(format!("{}: check the agent card by hand", e.name));
+        }
+    }
+    out
+}
+const USAGE: &str = "\
+Check whether a website is ready for AI agents. Prints JSON.
+
+Usage: is-agent-ready URL [PATH...] [OPTIONS]
+
+Options:
+  --mcp       List the tools of the site's public MCP server, without calling them
+  --dns       Check the DNS discovery records at two public resolvers
+  --research  Call fixed read-only tools, on erkamyaman.dev and rustanything.ai only
+  --help      Show this text
+  --version   Show the version";
+struct Asked {
+    target: Url,
+    paths: Vec<String>,
+    mcp: bool,
+    dns: bool,
+    research: bool,
+}
+fn asked(args: impl IntoIterator<Item = String>) -> Result<Asked> {
+    let mut args = args.into_iter();
+    let target = Url::parse(&args.next().context(USAGE)?)
+        .context("The first argument is a full address, such as https://example.com")?;
+    resolve(&target, target.as_str())?;
+    let mut a = Asked {
+        paths: vec!["/".into()],
+        target,
+        mcp: false,
+        dns: false,
+        research: false,
+    };
+    for arg in std::iter::once(a.target.path().to_owned()).chain(args) {
+        match arg.as_str() {
+            "--mcp" => a.mcp = true,
+            "--dns" => a.dns = true,
+            "--research" => (a.mcp, a.research) = (true, true),
+            flag if flag.starts_with('-') => bail!("Unknown option {flag}. See --help"),
+            _ if a.paths.contains(&arg) => {}
+            _ => a.paths.push(arg),
+        }
+    }
+    Ok(a)
+}
+fn report(v: Result<Value>) -> Value {
+    v.unwrap_or_else(|e| json!({"error":e.to_string()}))
+}
+fn main() -> Result<()> {
+    match std::env::args().nth(1).as_deref() {
+        Some("--help" | "-h") => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Some("--version" | "-V") => {
+            println!("is-agent-ready {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        _ => {}
+    }
+    let Asked {
+        target,
+        paths,
+        mcp,
+        dns,
+        research,
+    } = asked(std::env::args().skip(1))?;
+    let base = target.origin().ascii_serialization();
+    let a = Audit {
+        base: Url::parse(&base)?,
+        client: Client::builder()
+            .timeout(Duration::from_secs(12))
+            .redirect(Policy::none())
+            .build()?,
+    };
+    let mut out =
+        json!({"base":base,"checked":chrono::Utc::now().to_rfc3339(),"pages":[],"discovery":{}});
+    for path in paths {
+        let mut page = report(a.page(&path));
+        page["path"] = json!(path);
+        out["pages"].as_array_mut().unwrap().push(page)
+    }
+    for path in DISCOVERY {
+        out["discovery"][path] = report(a.discover(path))
+    }
+    if dns {
+        out["dnsAid"] = report(a.dns());
+    }
+    if mcp {
+        out["mcp"] = report(a.mcp());
+        if research {
+            ensure!(out["mcp"]["tools"].is_array(), "MCP handshake failed");
+            out["research"] = a.research()?;
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&out)?);
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scope() {
+        let base = Url::parse("https://example.org").unwrap();
+        for p in [
+            "//other.test",
+            "http://example.org",
+            "https://user@example.org",
+            "https://example.org:444",
+            "data:,x",
+        ] {
+            assert!(resolve(&base, p).is_err())
+        }
+        assert!(resolve(&base, "/talks/").is_ok())
+    }
+    #[test]
+    fn research_rejects_unlisted_origins_before_fetching() {
+        for origin in [
+            "https://rustanything.ai.example.org",
+            "http://erkamyaman.dev",
+            "https://rustanything.ai:444",
+        ] {
+            let audit = Audit {
+                base: Url::parse(origin).unwrap(),
+                client: Client::new(),
+            };
+            assert!(
+                audit
+                    .research()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("only available")
+            );
+        }
+    }
+    #[test]
+    fn records_that_do_not_match_the_site_are_reported() {
+        use dns::tests::{Zone, alias, service};
+        let zone = |path: &str| {
+            Zone::default()
+                .svcb(
+                    "_index._agents.example.com",
+                    service("example.com.", &["h3", "h2"]),
+                )
+                .svcb("_mcp._agents.example.com", alias("public-mcp.example.com."))
+                .svcb(
+                    "public-mcp.example.com",
+                    service("example.com.", &["h3", "h2"]),
+                )
+                .txt("public-mcp.example.com", path)
+        };
+        let check = |path: &str, h3, catalog, card| {
+            let view = look(&zone(path), "example.com").unwrap();
+            assert!(view.issues.is_empty(), "{:?}", view.issues);
+            matches_site(
+                &view,
+                "example.com",
+                &Served { h2: true, h3 },
+                catalog,
+                card,
+            )
+        };
+        let card = Some("https://example.com/mcp");
+        assert!(check("path=/mcp", true, true, card).is_empty());
+        assert_eq!(check("path=/mcp", false, true, card).len(), 2);
+        assert_eq!(check("path=/mcp", true, false, card).len(), 1);
+        assert_eq!(check("path=/old", true, true, card).len(), 1);
+        assert_eq!(check("path=/mcp", true, true, None).len(), 1);
+    }
+    #[test]
+    fn arguments() {
+        let ask = |line: &str| asked(line.split_whitespace().map(String::from));
+        let a = ask("https://example.com/docs /docs /blog --research").unwrap();
+        assert_eq!(a.paths, ["/", "/docs", "/blog"]);
+        assert!(a.mcp && a.research && !a.dns);
+        assert!(ask("https://example.com --msp").is_err());
+        assert!(ask("example.com").is_err());
+        assert!(ask("").is_err());
+    }
+    #[test]
+    fn body_limit() {
+        assert!(bounded(std::io::repeat(1).take(LIMIT)).is_ok());
+        assert!(bounded(std::io::repeat(1)).is_err())
+    }
+}

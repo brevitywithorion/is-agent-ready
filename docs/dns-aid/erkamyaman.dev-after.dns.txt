@@ -1,0 +1,11 @@
+A: 104.21.35.108 172.67.218.32 
+AAAA: 2606:4700:3030::6815:236c 2606:4700:3034::ac43:da20 
+MX: 
+NS: jaxson.ns.cloudflare.com. selah.ns.cloudflare.com. 
+TXT: "google-site-verification=RgLZNe0tT2L-GVmqt5q4pBe1iiuP0R5xTqmOlekE3hg" 
+CAA: 
+DS: 
+DNSKEY: 
+_dmarc:  
+www:  104.21.35.108 172.67.218.32 
+mcp:  

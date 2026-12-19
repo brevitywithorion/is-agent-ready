@@ -1,0 +1,32 @@
+{
+  "url": "https://rustanything.ai",
+  "scannedAt": "2026-12-19T13:57:43.426Z",
+  "level": 4,
+  "levelName": "Agent-Integrated",
+  "checks": {
+    "robotsTxt": "pass",
+    "sitemap": "pass",
+    "linkHeaders": "pass",
+    "dnsAid": "fail",
+    "markdownNegotiation": "pass",
+    "searchForAgents": "pass",
+    "robotsTxtAiRules": "pass",
+    "contentSignals": "pass",
+    "webBotAuth": "neutral",
+    "apiCatalog": "pass",
+    "oauthDiscovery": "fail",
+    "oauthProtectedResource": "fail",
+    "authMd": "fail",
+    "mcpServerCard": "pass",
+    "a2aAgentCard": "fail",
+    "agentSkills": "pass",
+    "webMcp": "pass",
+    "ard": "pass",
+    "personalAgentProtocol": "fail",
+    "x402": "neutral",
+    "mpp": "neutral",
+    "ucp": "neutral",
+    "acp": "neutral",
+    "ap2": "neutral"
+  }
+}

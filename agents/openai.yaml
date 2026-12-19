@@ -1,0 +1,4 @@
+interface:
+  display_name: "Is Agent Ready"
+  short_description: "Build and verify websites for AI agents"
+  default_prompt: "Use $is-agent-ready to audit this site and prioritize changes using real visitor questions."

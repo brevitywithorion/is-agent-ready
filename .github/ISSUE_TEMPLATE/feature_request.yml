@@ -1,0 +1,17 @@
+name: Feature request
+description: A new check or behavior
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to find out about a site
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you'd like
+      description: Link the specification if there is one.
+    validations:
+      required: true

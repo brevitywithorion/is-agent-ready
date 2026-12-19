@@ -1,0 +1,17 @@
+[package]
+name = "is-agent-ready"
+version = "0.1.0"
+edition = "2024"
+description = "Check whether a website is ready for AI agents, from the command line"
+license = "MIT"
+repository = "https://github.com/erkamyaman/is-agent-ready"
+readme = "README.md"
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+regex = "1"
+reqwest = { version = "0.12", features = ["blocking", "json", "native-tls-alpn"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"

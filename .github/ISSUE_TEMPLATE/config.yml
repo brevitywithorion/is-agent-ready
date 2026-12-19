@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/erkamyaman/is-agent-ready/blob/main/SECURITY.md
+    about: Please report security problems by email, not in an issue.
