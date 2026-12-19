@@ -1,6 +1,6 @@
-<h1 align="center">Is Agent Ready</h1>
-
-<p align="center"><b>Check what an AI agent finds on your website.</b></p>
+<h1 align="center">
+  <img src="docs/assets/banner.png" width="1280" alt="Is Agent Ready. Check what an AI agent finds on your website. Pixel art of a small robot in a boat at night, in the light of a lighthouse.">
+</h1>
 
 <p align="center">
 <a href="#results"><img src="https://img.shields.io/badge/our_sites-100%2F100-111111?style=flat&colorA=111111&colorB=111111" alt="Our sites score 100 out of 100"></a>
