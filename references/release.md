@@ -9,6 +9,21 @@ Start with `is-agent-ready audit URL --level 5 --dns`, then go through the list.
 5. Track counts of valid tool names, success, error, empty result and elapsed time. Exclude raw prompts, query strings, arguments, response bodies and identifiers from application logs. Review hosting logs separately. Distinguish notifications accepted with HTTP 202 from completed calls.
 6. Run checks in CI and against production on a schedule. If a representation breaks, restore the previous verified deployment or revert the isolated change as authorized. Never roll back concurrent unrelated changes. Record the failed test and rerun it.
 
+## Scans and screenshots
+
+Scan only public addresses that the user owns or may test. The scan API runs every check:
+
+```sh
+curl -s -X POST https://isitagentready.com/api/scan -H 'Content-Type: application/json' -d '{"url":"https://example.com"}' > after.json
+```
+
+Read `level` and `levelName` from it. It has no score, so read the score from the page. There, open "Customize scan" and turn on "A2A Agent Card", which is off by default. Without it a site can show 100 and Level 5 with no agent.
+
+- Take a picture of the live page before and after, with the address in view. Never edit, rebuild or replay a page for a picture. When a picture does come from saved data, say so beside it.
+- Keep every earlier round in the results and the workbook, with UTC times.
+- Check evidence files for tokens before you commit them.
+- `optional` and `neutral` checks can stay unmet. Name them in the report.
+
 ## Read-only production research
 
 Run these commands from the private skill directory.

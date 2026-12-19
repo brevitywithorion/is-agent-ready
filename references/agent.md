@@ -62,6 +62,8 @@ is-agent-ready audit https://example.com --active --authorized example.com
 
 It signs up twice, saves one task, checks that the second sign-up cannot see it, and deletes both.
 
+Check the dependencies against a vulnerability database, such as [OSV](https://osv.dev/), and tell the user about packages that are no longer maintained.
+
 ## Publish
 
 1. Deploy the agent first: storage, migrations, secret, then the service. A site that binds to a missing service may fail to deploy.

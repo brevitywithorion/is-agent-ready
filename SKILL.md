@@ -30,7 +30,16 @@ Record a baseline and repeat against the deployed URL. Verify ambiguous redirect
 
 Read [delivery and tools](references/delivery.md) for the publishing model, content negotiation and protocol details. Keep the existing site stack. Start with one content type and one real question. Expand after verifying the answer against a canonical page. Use the same data for every channel. Keep private operations separate from public reads.
 
-For an A2A agent, agent sign-up or Level 5, read [an agent and sign-up](references/agent.md) first. Build it only for a real task that needs saving.
+## Reach Level 5
+
+1. Run `audit URL --level 5 --dns` and save a scan with every check on. This is the baseline. Done when both are stored with their times.
+2. Close every gap outside the agent first, with [delivery and tools](references/delivery.md).
+3. Read [an agent and sign-up](references/agent.md). Name one real task that needs saving. Without one, stop here and report the level honestly.
+4. Build it. On Cloudflare, follow [build the agent on Cloudflare](references/cloudflare.md), which reuses a tested Rust library and lists the mistakes to avoid.
+5. Test it as the guide says. Ask for a security review by someone who did not write the code, and fix what is confirmed, with a test for each.
+6. Update the privacy page, and publish when the user has approved it: the agent first, then the site.
+7. Run `audit URL --level 5 --dns --active --authorized HOST` on the live site, then the scanner and the screenshots from [release checks](references/release.md).
+8. Report the level before and after, what an agent can now do, what is not offered, the live versions and how to undo it.
 
 ## Verify
 

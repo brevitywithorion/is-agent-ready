@@ -9,3 +9,4 @@
 - `audit --active --authorized HOST` makes real calls to an A2A agent: it signs up twice, saves a task, checks that callers are kept apart, and deletes both sign-ups.
 - Waits when a site answers 429 and asks for a pause of up to a minute, instead of reporting a missing page.
 - A guide for building an agent with sign-up.
+- A guide for building the agent on Cloudflare, with the mistakes to avoid, and steps in the skill from a first audit to Level 5.
