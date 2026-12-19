@@ -1,9 +1,14 @@
+mod a2a;
+mod active;
+mod auth;
 mod dns;
+mod report;
+mod spec;
 
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{
     Url, Version,
-    blocking::Client,
+    blocking::{Client, RequestBuilder},
     header::{ACCEPT, HeaderMap},
     redirect::Policy,
 };
@@ -58,6 +63,10 @@ impl Reply {
         start.starts_with("<html") || start.starts_with("<!doctype")
     }
 }
+/// The tool's own machine, where a site is developed under its public name.
+fn is_local(base: &Url) -> bool {
+    matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+}
 fn resolve(base: &Url, path: &str) -> Result<Url> {
     let u = base.join(path)?;
     ensure!(
@@ -68,6 +77,16 @@ fn resolve(base: &Url, path: &str) -> Result<Url> {
         "Expected same-origin HTTP(S) without credentials"
     );
     Ok(u)
+}
+fn pause(headers: &HeaderMap) -> Option<Duration> {
+    let seconds = headers
+        .get("retry-after")?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()?;
+    (seconds <= 60).then(|| Duration::from_secs(seconds + 1))
 }
 fn fingerprint(body: &[u8]) -> String {
     let hex: String = Sha256::digest(body)
@@ -83,19 +102,52 @@ fn bounded(reader: impl Read) -> Result<Vec<u8>> {
     Ok(body)
 }
 impl Audit {
+    fn local(&self) -> bool {
+        is_local(&self.base)
+    }
+    /// The path of an address the site advertises. Another host is refused, except on this machine.
+    fn here(&self, url: &Value) -> Result<String> {
+        let url = Url::parse(url.as_str().context("An address is missing")?)?;
+        ensure!(
+            self.local() || url.origin() == self.base.origin(),
+            "{url} is on another host and was not called"
+        );
+        Ok(url.path().to_owned())
+    }
+    fn post(&self, path: &str, headers: &[(&str, &str)], body: String) -> Result<Reply> {
+        let mut req = self.client.post(resolve(&self.base, path)?).body(body);
+        for (name, value) in headers {
+            req = req.header(*name, *value);
+        }
+        self.send(req)
+    }
     fn read(&self, path: &str, accept: &str, msg: Option<Value>) -> Result<Reply> {
         let u = resolve(&self.base, path)?;
         let req = match msg {
             Some(v) => self.client.post(u).json(&v),
             None => self.client.get(u),
         };
-        let r = req.header(ACCEPT, accept).send()?;
-        Ok(Reply {
-            status: r.status().as_u16(),
-            version: r.version(),
-            headers: r.headers().clone(),
-            body: bounded(r)?,
-        })
+        self.send(req.header(ACCEPT, accept))
+    }
+    /// Sends a request. When the site asks for a pause of up to a minute, waits and tries again.
+    fn send(&self, req: RequestBuilder) -> Result<Reply> {
+        for _ in 0..3 {
+            let again = req.try_clone().context("The request cannot be repeated")?;
+            let r = again.send()?;
+            if r.status().as_u16() != 429 {
+                return Ok(Reply {
+                    status: r.status().as_u16(),
+                    version: r.version(),
+                    headers: r.headers().clone(),
+                    body: bounded(r)?,
+                });
+            }
+            let Some(pause) = pause(r.headers()) else {
+                break;
+            };
+            std::thread::sleep(pause);
+        }
+        bail!("the site answers 429, too many requests. Try again later")
     }
     fn page(&self, path: &str) -> Result<Value> {
         let h = self.read(path, "text/html", None)?;
@@ -333,7 +385,10 @@ fn matches_site(
             }
         }
         if label == "_a2a" {
-            out.push(format!("{}: check the agent card by hand", e.name));
+            out.push(format!(
+                "{}: compare this with --a2a, which reads the agent card",
+                e.name
+            ));
         }
     }
     out
@@ -342,13 +397,27 @@ const USAGE: &str = "\
 Check whether a website is ready for AI agents. Prints JSON.
 
 Usage: is-agent-ready URL [PATH...] [OPTIONS]
+       is-agent-ready audit URL [PATH...] [AUDIT OPTIONS]
 
 Options:
   --mcp       List the tools of the site's public MCP server, without calling them
   --dns       Check the DNS discovery records at two public resolvers
   --research  Call fixed read-only tools, on erkamyaman.dev and rustanything.ai only
   --help      Show this text
-  --version   Show the version";
+  --version   Show the version
+
+An audit only reads, and prints a short list of what is fine, missing or wrong.
+It ends with exit code 1 when something is wrong, or when --level 5 finds a gap.
+With none of --a2a, --auth, --dns and --level it reads the pages, the agent card and the sign-up.
+
+Audit options:
+  --level 5   Check everything we know Level 5 needs
+  --a2a       Check the A2A agent card
+  --auth      Check /auth.md and the OAuth metadata
+  --dns       Check the DNS discovery records at two public resolvers
+  --json      Print JSON
+  --active    Also make real calls: sign up twice, save a task, delete both sign-ups.
+              Needs --authorized HOST, naming a site you own or may test";
 struct Asked {
     target: Url,
     paths: Vec<String>,
@@ -380,6 +449,15 @@ fn asked(args: impl IntoIterator<Item = String>) -> Result<Asked> {
     }
     Ok(a)
 }
+fn open(target: &Url) -> Result<Audit> {
+    Ok(Audit {
+        base: Url::parse(&target.origin().ascii_serialization())?,
+        client: Client::builder()
+            .timeout(Duration::from_secs(12))
+            .redirect(Policy::none())
+            .build()?,
+    })
+}
 fn report(v: Result<Value>) -> Value {
     v.unwrap_or_else(|e| json!({"error":e.to_string()}))
 }
@@ -389,6 +467,7 @@ fn main() -> Result<()> {
             println!("{USAGE}");
             return Ok(());
         }
+        Some("audit") => return report::run(std::env::args().skip(2)),
         Some("--version" | "-V") => {
             println!("is-agent-ready {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -403,13 +482,7 @@ fn main() -> Result<()> {
         research,
     } = asked(std::env::args().skip(1))?;
     let base = target.origin().ascii_serialization();
-    let a = Audit {
-        base: Url::parse(&base)?,
-        client: Client::builder()
-            .timeout(Duration::from_secs(12))
-            .redirect(Policy::none())
-            .build()?,
-    };
+    let a = open(&target)?;
     let mut out =
         json!({"base":base,"checked":chrono::Utc::now().to_rfc3339(),"pages":[],"discovery":{}});
     for path in paths {
@@ -520,6 +593,19 @@ mod tests {
             fingerprint(b"abc"),
             "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+    #[test]
+    fn only_short_pauses_are_waited_for() {
+        let ask = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("retry-after", v.parse().unwrap());
+            pause(&h)
+        };
+        assert_eq!(ask("6"), Some(Duration::from_secs(7)));
+        for long in ["3600", "soon", "-1"] {
+            assert_eq!(ask(long), None);
+        }
+        assert_eq!(pause(&HeaderMap::new()), None);
     }
     #[test]
     fn body_limit() {

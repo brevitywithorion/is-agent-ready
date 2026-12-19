@@ -1,0 +1,376 @@
+use crate::{Audit, DISCOVERY, open, report, resolve};
+use anyhow::{Context, Result, bail, ensure};
+use reqwest::Url;
+use serde_json::{Value, json};
+
+struct Plan {
+    target: Url,
+    paths: Vec<String>,
+    pages: bool,
+    a2a: bool,
+    auth: bool,
+    dns: bool,
+    level: bool,
+    active: bool,
+    json: bool,
+}
+
+fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
+    let mut args = args.into_iter();
+    let target = Url::parse(&args.next().context("audit needs an address")?)
+        .context("The address must be complete, such as https://example.com")?;
+    resolve(&target, target.as_str())?;
+    let mut p = Plan {
+        paths: vec!["/".into()],
+        target,
+        pages: false,
+        a2a: false,
+        auth: false,
+        dns: false,
+        level: false,
+        active: false,
+        json: false,
+    };
+    let mut authorized = None;
+    let own = p.target.path().to_owned();
+    if own != "/" {
+        p.paths.push(own);
+    }
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--a2a" => p.a2a = true,
+            "--auth" => p.auth = true,
+            "--dns" => p.dns = true,
+            "--json" => p.json = true,
+            "--active" => p.active = true,
+            "--authorized" => authorized = Some(args.next().context("--authorized needs a host")?),
+            "--level" => {
+                ensure!(
+                    args.next().as_deref() == Some("5"),
+                    "Only --level 5 is supported"
+                );
+                p.level = true;
+            }
+            flag if flag.starts_with('-') => bail!("Unknown audit option {flag}. See --help"),
+            _ if p.paths.contains(&arg) => {}
+            _ => p.paths.push(arg),
+        }
+    }
+    if p.active {
+        let host = p.target.host_str().unwrap_or_default();
+        ensure!(
+            authorized.as_deref() == Some(host),
+            "--active makes real calls. Add --authorized {host} if you own this site or may test it"
+        );
+        p.a2a = true;
+        p.auth = true;
+    }
+    if p.level || !(p.a2a || p.auth || p.dns) {
+        (p.pages, p.a2a, p.auth) = (true, true, true);
+    }
+    p.pages |= p.paths.len() > 1;
+    Ok(p)
+}
+
+pub fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
+    let p = plan(args)?;
+    let a = open(&p.target)?;
+    let out = audit(&a, &p);
+    if p.json {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        print!("{}", words(&out));
+    }
+    if out["ok"] != true {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn audit(a: &Audit, p: &Plan) -> Value {
+    let mut out = json!({
+        "base": a.base.origin().ascii_serialization(),
+        "checked": chrono::Utc::now().to_rfc3339(),
+        "ok": false,
+    });
+    if p.pages {
+        out["pages"] = p
+            .paths
+            .iter()
+            .map(|path| {
+                let mut page = report(a.page(path));
+                page["path"] = json!(path);
+                page
+            })
+            .collect();
+        out["discovery"] = json!({});
+        for path in DISCOVERY {
+            out["discovery"][path] = report(a.discover(path));
+        }
+    }
+    if p.a2a {
+        out["a2a"] = report(a.a2a());
+    }
+    if p.auth {
+        out["auth"] = report(a.auth());
+    }
+    if p.dns {
+        out["dnsAid"] = report(a.dns());
+    }
+    if p.active {
+        out["active"] = report(a.active());
+    }
+    if p.level {
+        out["level"] = level(&out);
+    }
+    let wrong = rows(&out).iter().any(|r| r.0 == Mark::Wrong);
+    out["ok"] = json!(!wrong && out["level"]["met"] != false);
+    out
+}
+
+/// Our own reading of what Level 5 needs. Cloudflare's scanner decides its own level.
+fn level(out: &Value) -> Value {
+    let page = &out["pages"][0];
+    let served = |path: &str| {
+        let d = &out["discovery"][path];
+        d["status"] == 200 && d["warning"].is_null() && d["error"].is_null()
+    };
+    let needs = [
+        ("Pages as Markdown", page["markdown"] == true),
+        (
+            "robots.txt and a sitemap",
+            served("/robots.txt") && served("/sitemap.xml"),
+        ),
+        ("Content use policy", page["policy"].is_string()),
+        (
+            "Catalogs for agents",
+            served("/.well-known/api-catalog") && served("/.well-known/ai-catalog.json"),
+        ),
+        (
+            "MCP server card",
+            served("/.well-known/mcp/server-card.json"),
+        ),
+        (
+            "Published skills",
+            served("/.well-known/agent-skills/index.json"),
+        ),
+        ("Agent sign-up with /auth.md", out["auth"]["ok"] == true),
+        ("A2A agent card", out["a2a"]["ok"] == true),
+    ];
+    json!({
+        "target": 5,
+        "met": needs.iter().all(|n| n.1),
+        "basis": "our own reading of the requirements, not a score from Cloudflare's scanner",
+        "needs": needs.iter().map(|(name, ok)| json!({"name": name, "ok": ok})).collect::<Vec<_>>(),
+    })
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Mark {
+    Fine,
+    Missing,
+    Wrong,
+}
+
+fn rows(out: &Value) -> Vec<(Mark, String)> {
+    let mut all = Vec::new();
+    let mut add = |mark, text: String| all.push((mark, text));
+    for page in out["pages"].as_array().into_iter().flatten() {
+        let path = page["path"].as_str().unwrap_or_default();
+        match (&page["error"], page["markdown"] == true) {
+            (Value::String(e), _) => add(Mark::Wrong, format!("{path}: {e}")),
+            (_, true) if page["alternate"].is_null() => {
+                add(Mark::Fine, format!("{path} is available as Markdown"));
+                add(
+                    Mark::Missing,
+                    format!("{path} does not link to its Markdown"),
+                )
+            }
+            (_, true) if page["alternateMatches"] != true => add(
+                Mark::Wrong,
+                format!("{path}: the linked Markdown differs from the negotiated one"),
+            ),
+            (_, true) => add(Mark::Fine, format!("{path} is available as Markdown")),
+            _ => add(Mark::Missing, format!("{path} has no Markdown version")),
+        }
+    }
+    for (path, d) in out["discovery"].as_object().into_iter().flatten() {
+        if let Some(e) = d["error"].as_str() {
+            add(Mark::Wrong, format!("{path}: {e}"));
+        } else if d["firstDigestMatches"] == false {
+            add(
+                Mark::Wrong,
+                format!("{path}: the first skill does not match its fingerprint"),
+            );
+        } else if d["status"] == 200 && d["warning"].is_null() {
+            add(Mark::Fine, path.clone());
+        } else {
+            add(Mark::Missing, path.clone());
+        }
+    }
+    for (key, name) in [
+        ("a2a", "A2A agent card"),
+        ("auth", "Agent sign-up"),
+        ("dnsAid", "DNS discovery"),
+    ] {
+        let part = &out[key];
+        if part.is_null() {
+            continue;
+        }
+        if let Some(e) = part["error"].as_str() {
+            add(Mark::Wrong, format!("{name}: {e}"));
+        } else if part["found"] != true {
+            add(Mark::Missing, name.into());
+        } else if part["ok"] == true {
+            add(Mark::Fine, name.into());
+        }
+        for issue in part["issues"].as_array().into_iter().flatten() {
+            add(
+                Mark::Wrong,
+                format!("{name}: {}", issue.as_str().unwrap_or_default()),
+            );
+        }
+    }
+    if out["a2a"]["found"] == true && out["a2a"]["inCatalog"] == false {
+        add(
+            Mark::Missing,
+            "The agent card is not in /.well-known/ai-catalog.json".into(),
+        );
+    }
+    for tool in out["a2a"]["mcpToolsWithoutSimilarSkill"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        add(
+            Mark::Missing,
+            format!(
+                "No agent skill looks like the MCP tool {}",
+                tool.as_str().unwrap_or_default()
+            ),
+        );
+    }
+    if let Some(e) = out["active"]["error"].as_str() {
+        add(Mark::Wrong, format!("Real calls: {e}"));
+    }
+    for step in out["active"]["steps"].as_array().into_iter().flatten() {
+        let (name, saw) = (
+            step["step"].as_str().unwrap_or_default(),
+            step["saw"].as_str().unwrap_or_default(),
+        );
+        if step["ok"] == true {
+            add(Mark::Fine, format!("The agent {name}"));
+        } else {
+            add(
+                Mark::Wrong,
+                format!("Expected that the agent {name}. Saw: {saw}"),
+            );
+        }
+    }
+    all
+}
+
+fn words(out: &Value) -> String {
+    let mut text = format!("{}\n\n", out["base"].as_str().unwrap_or_default());
+    for (mark, row) in rows(out) {
+        let mark = match mark {
+            Mark::Fine => "ok     ",
+            Mark::Missing => "missing",
+            Mark::Wrong => "wrong  ",
+        };
+        text += &format!("{mark}  {row}\n");
+    }
+    if let Some(needs) = out["level"]["needs"].as_array() {
+        let left: Vec<_> = needs
+            .iter()
+            .filter(|n| n["ok"] != true)
+            .filter_map(|n| n["name"].as_str())
+            .collect();
+        text += &if left.is_empty() {
+            "\nLevel 5: nothing is missing in our reading. Confirm it with Cloudflare's scanner, every check on.\n".to_string()
+        } else {
+            format!("\nLevel 5 still needs: {}.\n", left.join(", "))
+        };
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn ask(line: &str) -> Result<Plan> {
+        plan(line.split_whitespace().map(String::from))
+    }
+    #[test]
+    fn plain_audit_reads_everything_but_dns() {
+        let p = ask("https://example.com").unwrap();
+        assert!(p.pages && p.a2a && p.auth && !p.dns && !p.active && !p.json);
+    }
+    #[test]
+    fn one_part_at_a_time() {
+        let p = ask("https://example.com --a2a --json").unwrap();
+        assert!(p.a2a && p.json && !p.auth && !p.pages);
+        let p = ask("https://example.com --level 5 --dns").unwrap();
+        assert!(p.level && p.pages && p.a2a && p.auth && p.dns);
+    }
+    #[test]
+    fn real_calls_need_the_matching_host() {
+        for line in [
+            "https://example.com --active",
+            "https://example.com --active --authorized example.org",
+            "https://example.com --authorized",
+            "https://example.com --level 4",
+            "https://example.com --everything",
+            "",
+        ] {
+            assert!(ask(line).is_err(), "{line}");
+        }
+        assert!(
+            ask("https://example.com --active --authorized example.com")
+                .unwrap()
+                .active
+        );
+    }
+    #[test]
+    fn missing_is_not_wrong() {
+        let out = json!({"a2a": {"found": false}, "auth": {"found": true, "ok": false, "issues": ["issuer"]}});
+        let rows = rows(&out);
+        assert_eq!(rows[0].0, Mark::Missing);
+        assert_eq!(rows[1], (Mark::Wrong, "Agent sign-up: issuer".into()));
+    }
+    #[test]
+    fn markdown_without_a_link_is_not_called_different() {
+        let marks = |page: Value| -> Vec<Mark> {
+            rows(&json!({"pages": [page]}))
+                .iter()
+                .map(|r| r.0)
+                .collect()
+        };
+        let page = |extra: Value| {
+            let mut p = json!({"path": "/", "markdown": true, "alternateMatches": false});
+            p.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            p
+        };
+        assert_eq!(marks(page(json!({}))), [Mark::Fine, Mark::Missing]);
+        assert_eq!(marks(page(json!({"alternate": "/a.md"}))), [Mark::Wrong]);
+        assert_eq!(
+            marks(page(
+                json!({"alternate": "/a.md", "alternateMatches": true})
+            )),
+            [Mark::Fine]
+        );
+    }
+    #[test]
+    fn level_names_what_is_left() {
+        let out =
+            json!({"base": "x", "level": level(&json!({"pages": [{}], "a2a": {"ok": true}}))});
+        let text = words(&out);
+        assert!(
+            text.contains("still needs")
+                && text.contains("auth.md")
+                && !text.contains("A2A agent card")
+        );
+    }
+}
