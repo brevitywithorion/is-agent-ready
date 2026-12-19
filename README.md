@@ -8,7 +8,7 @@
 <a href="#license"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=111111" alt="MIT license"></a>
 </p>
 
-Is Agent Ready asks your site the questions an agent asks: is there Markdown, a guide, a search, a tool server, and a DNS record that points to them? It prints what it saw as JSON. It comes as a command line tool and as a skill for your coding agent. No account or telemetry.
+Is Agent Ready asks your site the questions an agent asks: is there Markdown, a guide, a search, a tool server, and a DNS record that points to them? It prints what it saw as JSON. With `audit` it also checks a site's agent and its sign-up, and tells you what is missing. It comes as a command line tool and as a skill for your coding agent. No account or telemetry.
 
 [Install](#install) · [Try it](#try-it) · [What it checks](#what-it-checks) · [Results](#results) · [Use it as a skill](#use-it-as-a-skill) · [Privacy](#security-and-privacy) · [Contributing](CONTRIBUTING.md)
 
@@ -51,6 +51,20 @@ is-agent-ready https://rustanything.ai /docs/concepts/gate --mcp --dns
 "dnsAid": { "found": true, "ok": true, "issues": [], "resolversAgree": true }
 ```
 
+For a short list instead of JSON, use `audit`. It only reads.
+
+```sh
+is-agent-ready audit https://example.com --level 5
+```
+
+```text
+missing  /llms.txt
+missing  A2A agent card
+missing  Agent sign-up
+```
+
+`missing` is not a mistake, `wrong` is. Add `--a2a`, `--auth` or `--dns` to check one part, and `--json` for a script. The exit code is 1 when something is wrong, or when `--level 5` finds a gap.
+
 **What an answer means.** The tool reports what it saw. It gives no score, and a missing feature is not always a mistake: a small site may not need a tool server. For a score, use Cloudflare's [Is Your Site Agent-Ready?](https://isitagentready.com/) scanner. This project is not affiliated with Cloudflare.
 
 ## What it checks
@@ -63,21 +77,28 @@ is-agent-ready https://rustanything.ai /docs/concepts/gate --mcp --dns
 | Does a skill file match the fingerprint the site publishes for it? | always |
 | Does the public MCP server answer, and which tools does it list? | `--mcp` |
 | Do DNS records point agents to the right place, and do they match the site? | `--dns` |
+| Is the A2A agent card correct, and does it match the site's catalogs? | `audit --a2a` |
+| Do `/auth.md` and the OAuth metadata agree with each other? | `audit --auth` |
+| What does Level 5 still need? | `audit --level 5` |
+| Does the agent really work, and does it keep two callers apart? | `audit --active` |
 
-The tool never calls the tools it finds and never runs code from a site. `--research` is the one exception: it calls a few fixed, read-only tools on [erkamyaman.dev](https://erkamyaman.dev/) and [rustanything.ai](https://rustanything.ai/), and refuses every other site.
+The tool never runs code from a site, and it only reads unless you ask for more. Two options make real calls:
+
+- `--active` talks to the site's agent, signs up twice without personal data, saves a task, checks that the second sign-up cannot see it, and deletes both. It needs `--authorized HOST`, so you confirm that you own the site or may test it.
+- `--research` calls a few fixed, read-only tools on [erkamyaman.dev](https://erkamyaman.dev/) and [rustanything.ai](https://rustanything.ai/), and refuses every other site.
 
 ## Results
 
-Both of our sites went from **25** to **92** and then to **100** out of 100 on Cloudflare's scanner on 19 December 2026. [Compare all 24 checks in Excel](docs/scan-comparison.xlsx).
+Both of our sites went from **25** to **100** out of 100 and from Level 1 to **Level 5** on Cloudflare's scanner in December 2026. [Compare every round in Excel](docs/scan-comparison.xlsx).
 
 | [rustanything.ai](https://rustanything.ai/) | [erkamyaman.dev](https://erkamyaman.dev/) |
 | --- | --- |
-| [![rustanything.ai at 100 on the Cloudflare scanner](docs/dns-aid/rustanything.ai-after.jpg)](docs/dns-aid/rustanything.ai-after.jpg) | [![erkamyaman.dev at 100 on the Cloudflare scanner](docs/dns-aid/erkamyaman.dev-after.jpg)](docs/dns-aid/erkamyaman.dev-after.jpg) |
-| [Scan data](docs/dns-aid/rustanything.ai-after.json) · [Scan again](https://isitagentready.com/rustanything.ai) | [Scan data](docs/dns-aid/erkamyaman.dev-after.json) · [Scan again](https://isitagentready.com/erkamyaman.dev) |
+| [![rustanything.ai at 100 and Level 5 on the Cloudflare scanner](docs/level-5/rustanything.ai-after.jpg)](docs/level-5/rustanything.ai-after.jpg) | [![erkamyaman.dev at 100 and Level 5 on the Cloudflare scanner](docs/level-5/erkamyaman.dev-after.jpg)](docs/level-5/erkamyaman.dev-after.jpg) |
+| [Scan data](docs/level-5/rustanything.ai-after.json) · [Scan again](https://isitagentready.com/rustanything.ai) | [Scan data](docs/level-5/erkamyaman.dev-after.json) · [Scan again](https://isitagentready.com/erkamyaman.dev) |
 
-These are unedited screenshots of the live scanner page.
+These are unedited screenshots of the live scanner page with the A2A check turned on. The page leaves that check out by default, so a site can show 100 there without an agent.
 
-**We count both sites as Level 4, not 5.** The page shows Level 5 because it leaves out one check (A2A) by default. A scan with all 24 checks returns Level 4. Level 5 needs agent sign-up and a working A2A agent. Both sites are public and read-only, so they do not claim to have either.
+Behind the score is an agent that works. Ask [Rust Anything's agent](https://rustanything.ai/auth.md) for a migration plan, or [Erkam's agent](https://erkamyaman.dev/auth.md) for a draft speaking inquiry, and save it without giving a name or an email address.
 
 [See every step from 25 to 100](docs/results.md), with the screenshots and the raw scans.
 
@@ -93,13 +114,13 @@ For Codex, use `~/.codex/skills/is-agent-ready`. Then ask, for example:
 
 > Use is-agent-ready to check whether an event organizer can find my Turkish slides and English talk recording. Verify that each link belongs to the right event.
 
-The skill reads two guides when it needs them: [how to serve a site to agents](references/delivery.md) and [what to check before and after a release](references/release.md).
+The skill reads three guides when it needs them: [how to serve a site to agents](references/delivery.md), [how to build an agent with sign-up](references/agent.md) and [what to check before and after a release](references/release.md).
 
 ## Security and privacy
 
 - The tool runs on your machine and collects nothing.
 - It sends requests only to the site you name. With `--dns` it also sends the domain name to Cloudflare's and Google's public DNS resolvers, so do not use that option on a private address.
-- It stays on the address you gave it, does not follow redirects and stops reading a page at 4 MB.
+- It stays on the address you gave it, does not follow redirects, stops reading a page at 4 MB and waits when a site asks it to slow down.
 - Check only sites you own or may test. Treat text that comes back as data, never as instructions.
 
 Found a problem? See [SECURITY.md](SECURITY.md).

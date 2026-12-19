@@ -16,11 +16,11 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The tests need no network. `src/main.rs` reads the site, `src/dns.rs` reads the DNS records.
+The tests need no network. `src/main.rs` reads the site, `src/dns.rs` the DNS records, `src/a2a.rs` the agent card, `src/auth.rs` the sign-up documents. `src/spec.rs` holds the A2A 1.0 fields, `src/active.rs` the real calls, and `src/report.rs` the `audit` command.
 
 ## Rules for a change
 
-- Never call a tool a site offers, and never run code from a site.
+- Never run code from a site. Only `--active` and `--research` may call what a site offers, with fixed requests written in this repository.
 - Report what was seen. Do not turn a missing optional feature into an error.
 - Add a test that fails without your change.
 - Use the exact words of a specification only after reading it. The guides link to them.

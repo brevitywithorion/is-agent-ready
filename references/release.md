@@ -1,5 +1,7 @@
 # Release checks
 
+Start with `is-agent-ready audit URL --level 5 --dns`, then go through the list.
+
 1. Capture the baseline on a canonical page, a translated page, an index and an unknown path. Repeat requests in HTML → Markdown → HTML order. Compare direct Markdown against the advertised alternate. Test HEAD, q=0, wildcards and redirects. Check that the response body agrees with its media type.
 2. Check all sitemap paths locally. Test for duplicate alternates, stale source dates, lost language, absent code fences, draft leakage and HTML error bodies served as JSON. Confirm that build/deploy tooling uses the exact verified artifact. Check both preview and production where available.
 3. Verify server card parity with tools/list and compare the public skill digest to the actual served bytes. On an authorized read-only endpoint, use a real client for a positive call, a missing result and invalid input. Never execute remote JavaScript in a local test harness. Verify WebMCP with an allowed browser or exercise trusted local code with a fake registry and disclose the distinction.
@@ -57,3 +59,31 @@ Each Cloudflare zone has one active rate limiting rule, "Limit bursts from one v
 `check.mjs` sends 45 to 48 requests. Keep it under 60, or the scheduled production check will be blocked. Do not run it with `--all` against production. To roll back, disable the rule under Security, Security rules.
 
 Both edge servers set HSTS, `nosniff`, `X-Frame-Options`, `Referrer-Policy` and a small Content Security Policy that limits framing, the base URL and plugins. The policy does not restrict scripts, because both sites use inline scripts. Browsers remember HSTS for a year, so only publish it while HTTPS stays on.
+
+## The agents of the two sites
+
+Published on 20 December 2026 (Istanbul). Each site forwards nine paths to its own Worker through the `AGENT` service binding. The Workers have no public address.
+
+| | rustanything.ai | erkamyaman.dev |
+| --- | --- | --- |
+| Worker and D1 database | `rust-anything-agent` | `erkamyaman-agent` |
+| Code | `website/agent` in the public rust-anything repository | `portfolio-client/agent`, on a fixed commit of the public `site-agent` library |
+| Publish | `npm run deploy:agent` in `website`, then push to `main` | `npm run deploy:agent` in `portfolio-client`, then push to `main` |
+| Works without sign-up | site, docs, languages, evidence, benchmarks, releases, migration plans | biography, speaker kit, events, talks, projects, contact, draft inquiry |
+| Worth saving | a migration plan | a draft speaking inquiry |
+
+Use `audit --active` on one site at a time. It and `check.mjs` together pass the burst limit of 60 requests in 10 seconds. Anonymous sign-up allows 5 an hour from one address, and each active audit uses 2.
+
+Cost: everything is on the free plan. The daily limits in `site-agent/src/store.rs` keep the databases far below the free quota, which the whole Cloudflare account shares. Raise them only after looking at the usage.
+
+`AGENT_SECRET` signs the sign-ups. Set a new one to end all of them at once:
+
+```sh
+openssl rand -hex 32 | npx wrangler secret put AGENT_SECRET --config agent/worker/wrangler.jsonc
+```
+
+**Roll back.** Revert the commit "Publish the agent card, auth.md and OAuth metadata" in the site's repository and push it. The site then stops offering the agent and returns to Level 4. Nothing else changes. Delete the Worker and its database only after that.
+
+**DNS.** No new record was needed. `_index._agents` and `_entries._agents` lead to the AI catalog, and the catalog lists the agent card. A record at `_a2a._agents` would only repeat this. If a client needs it, add `public-a2a` (SVCB and TXT `"proto=a2a" "path=/a2a"`) and the alias `_a2a._agents`, the same way as for MCP, and remove those three records to undo it.
+
+**Pro.** Paid skills are not offered over A2A. The public card does not mention them. If that changes, put the agent on the Pro host, check the customer's key on every request there, and keep anonymous sign-ups out. It needs the owner's approval first.

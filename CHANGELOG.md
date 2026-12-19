@@ -5,3 +5,7 @@
 - First version: checks Markdown pages, guides, search, catalogs and published skills, with `--mcp` for the tool list and `--dns` for DNS discovery records.
 - `--help` and `--version`. An unknown option stops with an error, so a typing mistake is not read as a page.
 - A skill with guides for building and releasing a site that agents can read.
+- `audit` prints a short list of what is fine, missing or wrong, with `--level 5`, `--a2a`, `--auth`, `--dns` and `--json`. It only reads.
+- `audit --active --authorized HOST` makes real calls to an A2A agent: it signs up twice, saves a task, checks that callers are kept apart, and deletes both sign-ups.
+- Waits when a site answers 429 and asks for a pause of up to a minute, instead of reporting a missing page.
+- A guide for building an agent with sign-up.
