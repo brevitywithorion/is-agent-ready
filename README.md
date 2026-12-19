@@ -114,7 +114,7 @@ For Codex, use `~/.codex/skills/is-agent-ready`. Then ask, for example:
 
 > Use is-agent-ready to check whether an event organizer can find my Turkish slides and English talk recording. Verify that each link belongs to the right event.
 
-The skill reads three guides when it needs them: [how to serve a site to agents](references/delivery.md), [how to build an agent with sign-up](references/agent.md) and [what to check before and after a release](references/release.md).
+The skill reads four guides when it needs them: [how to serve a site to agents](references/delivery.md), [how to build an agent with sign-up](references/agent.md), [how to do that on Cloudflare](references/cloudflare.md) and [what to check before and after a release](references/release.md).
 
 ## Security and privacy
 
