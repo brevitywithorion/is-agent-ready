@@ -50,20 +50,20 @@ add_header changes inheritance. Run nginx -t against your staging config.
 # Include inside a static server with root pointing at the generated public directory.
 set $agent_pad 000;
 set $agent_all 0000;
-if ($http_accept ~* "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))[^,]*,)*\s*[*]/[*]\s*(?=;|,|$)") { set $agent_all 1000; }
-if ($http_accept ~* "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))[^,]*,)*\s*[*]/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_all 0$1$agent_pad; }
+if ($http_accept ~* "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*[*]/[*]\s*(?=;|,|$)") { set $agent_all 1000; }
+if ($http_accept ~* "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*[*]/[*]\s*(?=;|,|$)(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_all 0$1$agent_pad; }
 if ($agent_all ~* "^([0-9]{4})") { set $agent_all $1; }
 set $agent_text $agent_all;
-if ($http_accept ~* "^(?:(?!\s*text/[*]\s*(?=;|,|$))[^,]*,)*\s*text/[*]\s*(?=;|,|$)") { set $agent_text 1000; }
-if ($http_accept ~* "^(?:(?!\s*text/[*]\s*(?=;|,|$))[^,]*,)*\s*text/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_text 0$1$agent_pad; }
+if ($http_accept ~* "^(?:(?!\s*text/[*]\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/[*]\s*(?=;|,|$)") { set $agent_text 1000; }
+if ($http_accept ~* "^(?:(?!\s*text/[*]\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/[*]\s*(?=;|,|$)(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_text 0$1$agent_pad; }
 if ($agent_text ~* "^([0-9]{4})") { set $agent_text $1; }
 set $agent_html $agent_text;
-if ($http_accept ~* "^(?:(?!\s*text/html\s*(?=;|,|$))[^,]*,)*\s*text/html\s*(?=;|,|$)") { set $agent_html 1000; }
-if ($http_accept ~* "^(?:(?!\s*text/html\s*(?=;|,|$))[^,]*,)*\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_html 0$1$agent_pad; }
+if ($http_accept ~* "^(?:(?!\s*text/html\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/html\s*(?=;|,|$)") { set $agent_html 1000; }
+if ($http_accept ~* "^(?:(?!\s*text/html\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/html\s*(?=;|,|$)(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_html 0$1$agent_pad; }
 if ($agent_html ~* "^([0-9]{4})") { set $agent_html $1; }
 set $agent_markdown $agent_text;
-if ($http_accept ~* "^(?:(?!\s*text/markdown\s*(?=;|,|$))[^,]*,)*\s*text/markdown\s*(?=;|,|$)") { set $agent_markdown 1000; }
-if ($http_accept ~* "^(?:(?!\s*text/markdown\s*(?=;|,|$))[^,]*,)*\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_markdown 0$1$agent_pad; }
+if ($http_accept ~* "^(?:(?!\s*text/markdown\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/markdown\s*(?=;|,|$)") { set $agent_markdown 1000; }
+if ($http_accept ~* "^(?:(?!\s*text/markdown\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/markdown\s*(?=;|,|$)(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_markdown 0$1$agent_pad; }
 if ($agent_markdown ~* "^([0-9]{4})") { set $agent_markdown $1; }
 set $agent_pair $agent_html:$agent_markdown;
 set $want_md 0;
@@ -101,30 +101,30 @@ server context. Run apachectl configtest before applying changes.
 AddType text/markdown .md
 RewriteEngine On
 RewriteRule ^ - [E=agent_all:0000]
-RewriteCond %{HTTP:Accept} "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))[^,]*,)*\s*[*]/[*]\s*(?=;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*[*]/[*]\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_all:1000]
-RewriteCond %{HTTP:Accept} "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))[^,]*,)*\s*[*]/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*[*]/[*]\s*(?=;|,|$)(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
 RewriteRule ^ - [E=agent_all:0%1000]
 RewriteCond %{ENV:agent_all} "^([0-9]{4})" [NC]
 RewriteRule ^ - [E=agent_all:%1]
 RewriteRule ^ - [E=agent_text:%{ENV:agent_all}]
-RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/[*]\s*(?=;|,|$))[^,]*,)*\s*text/[*]\s*(?=;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/[*]\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/[*]\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_text:1000]
-RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/[*]\s*(?=;|,|$))[^,]*,)*\s*text/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/[*]\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/[*]\s*(?=;|,|$)(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
 RewriteRule ^ - [E=agent_text:0%1000]
 RewriteCond %{ENV:agent_text} "^([0-9]{4})" [NC]
 RewriteRule ^ - [E=agent_text:%1]
 RewriteRule ^ - [E=agent_html:%{ENV:agent_text}]
-RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/html\s*(?=;|,|$))[^,]*,)*\s*text/html\s*(?=;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/html\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/html\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_html:1000]
-RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/html\s*(?=;|,|$))[^,]*,)*\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/html\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/html\s*(?=;|,|$)(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
 RewriteRule ^ - [E=agent_html:0%1000]
 RewriteCond %{ENV:agent_html} "^([0-9]{4})" [NC]
 RewriteRule ^ - [E=agent_html:%1]
 RewriteRule ^ - [E=agent_markdown:%{ENV:agent_text}]
-RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/markdown\s*(?=;|,|$))[^,]*,)*\s*text/markdown\s*(?=;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/markdown\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/markdown\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_markdown:1000]
-RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/markdown\s*(?=;|,|$))[^,]*,)*\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/markdown\s*(?=;|,|$))(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*,)*\s*text/markdown\s*(?=;|,|$)(?:[^,\x22]|\x22(?:[^\x22\x5c]|\x5c.)*\x22)*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
 RewriteRule ^ - [E=agent_markdown:0%1000]
 RewriteCond %{ENV:agent_markdown} "^([0-9]{4})" [NC]
 RewriteRule ^ - [E=agent_markdown:%1]

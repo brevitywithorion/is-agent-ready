@@ -1,7 +1,9 @@
 // Compare explicit HTML and Markdown media ranges. A tie defaults to HTML.
 export function prefersMarkdown(accept) {
   const weights = new Map();
-  for (const item of accept.toLowerCase().split(",")) {
+  // Quoted parameter values can contain commas, semicolons and escaped quotes.
+  const ranges = accept.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  for (const item of ranges.toLowerCase().split(",")) {
     const [type, ...params] = item.split(";").map((s) => s.trim());
     if (weights.has(type)) continue;
     const q = params.find((p) => /^q\s*=/.test(p));
@@ -32,6 +34,9 @@ export function negotiation(stack) {
       lines.push("RewriteRule ^ - [E=" + key + ":" + value + "]");
     }
   }
+  // Hex escapes keep quotes and backslashes out of the config lexer.
+  const quoted = "\\x22(?:[^\\x22\\x5c]|\\x5c.)*\\x22";
+  const parameters = "(?:[^,\\x22]|" + quoted + ")*";
   const accept = nginx ? "$http_accept" : "%{HTTP:Accept}";
   if (nginx) assign("agent_pad", "000");
   for (const [name, range, fallback] of [
@@ -43,11 +48,11 @@ export function negotiation(stack) {
     const key = "agent_" + name;
     // Stop at the first occurrence, including an implicit quality of one.
     const media = "\\s*" + range + "\\s*(?=;|,|$)";
-    const start = "^(?:(?!" + media + ")[^,]*,)*" + media;
+    const start = "^(?:(?!" + media + ")" + parameters + ",)*" + media;
     assign(key, fallback);
     assign(key, "1000", accept, start);
     assign(key, nginx ? "0$1$agent_pad" : "0%1000", accept,
-      start + "[^,]*;\\s*q\\s*=\\s*0(?:\\.([0-9]{0,3}))?\\s*(?:;|,|$)");
+      start + parameters + ";\\s*q\\s*=\\s*0(?:\\.([0-9]{0,3}))?\\s*(?:;|,|$)");
     assign(key, nginx ? "$1" : "%1", variable(key), "^([0-9]{4})");
   }
   const pair = variable("agent_html") + ":" + variable("agent_markdown");
