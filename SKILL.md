@@ -5,7 +5,7 @@ description: Audit, implement and verify agent-friendly websites. Use for Markdo
 
 # Is Agent Ready
 
-Identify the target site, its publishing process and the questions real visitors ask. Distinguish an audit from authorization to edit, publish or change DNS. Never publish this private skill with a customer site. A site's public reading skill should only describe its own public interface.
+Identify the target site, its publishing process and the questions real visitors ask. Distinguish an audit from authorization to edit, publish or change DNS. Keep site-specific audit results and credentials out of public skill files. A site's public reading skill should only describe its own public interface.
 
 ## Audit
 

@@ -26,7 +26,7 @@ Read `level` and `levelName` from it. It has no score, so read the score from th
 
 ## Read-only production research
 
-Run these commands from the private skill directory.
+Run these commands from the skill directory.
 
 ```sh
 cargo run --locked --quiet -- https://erkamyaman.dev /talks/ --research

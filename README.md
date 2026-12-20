@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/assets/banner.png" width="1280" alt="Is Agent Ready. Check what an AI agent finds on your website. Pixel art of a small robot in a boat at night, in the light of a lighthouse.">
+  <img src="docs/assets/banner.svg" width="1280" alt="Is Agent Ready. Check what an AI agent finds on your website. Pixel art of a small robot in a boat at night, in the light of a lighthouse. Van Gogh avatar beside @erkamyaman.">
 </h1>
 
 <p align="center">
@@ -14,10 +14,10 @@ Is Agent Ready asks your site the questions an agent asks: is there Markdown, a 
 
 ## Install
 
-You need Git, the [GitHub CLI](https://cli.github.com/) and stable Rust with Cargo. This repository is private, so sign in with an account that can read it.
+Install Git, stable Rust with Cargo, and a C compiler. Clone the repository to get both the CLI and the agent skill.
 
 ```sh
-gh repo clone erkamyaman/is-agent-ready
+git clone https://github.com/erkamyaman/is-agent-ready.git
 cd is-agent-ready
 cargo install --locked --path .
 ```
