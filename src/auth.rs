@@ -10,42 +10,60 @@ impl Audit {
     /// /auth.md and the OAuth metadata next to it, held against each other. Only reads.
     pub fn auth(&self) -> Result<Value> {
         let read = |path| -> Result<Option<Value>> {
-            let r = self.read(path, "*/*", None)?;
-            Ok(if r.status == 200 && !r.html() {
-                serde_json::from_slice(&r.body).ok()
-            } else {
-                None
-            })
+            let doc = self.read(path, "*/*", None)?.document()?;
+            anyhow::ensure!(
+                doc.as_ref().is_none_or(Value::is_object),
+                "{path}: expected a JSON object"
+            );
+            Ok(doc)
         };
         let (server, resource) = (read(SERVER)?, read(RESOURCE)?);
         let guide = self.read("/auth.md", "*/*", None)?;
         let guide = (guide.status == 200 && !guide.html()).then(|| guide.text().into_owned());
-        let found = json!({
-            "authMd": guide.is_some(), "authorizationServer": server.is_some(), "protectedResource": resource.is_some(),
-        });
-        if server.is_none() && resource.is_none() && guide.is_none() {
-            return Ok(json!({"found": false}));
-        }
         let origin = match (&server, self.local()) {
             (Some(s), true) => s["issuer"].as_str().unwrap_or_default().to_owned(),
             _ => self.base.origin().ascii_serialization(),
         };
-        let issues = issues(
+        Ok(summary(
             &origin,
             guide.as_deref(),
             server.as_ref(),
             resource.as_ref(),
-        );
-        let server = server.unwrap_or_default();
-        Ok(json!({
-            "found": true,
-            "ok": issues.is_empty(),
-            "documents": found,
-            "identityTypes": server["agent_auth"]["identity_types_supported"],
-            "scopes": server["scopes_supported"],
-            "issues": issues,
-        }))
+        ))
     }
+}
+
+/// Agent sign-up is there when /auth.md or `agent_auth` is. Plain OAuth metadata without
+/// either is only reported as seen. Once sign-up is there, every document must match it.
+fn summary(
+    origin: &str,
+    guide: Option<&str>,
+    server: Option<&Value>,
+    resource: Option<&Value>,
+) -> Value {
+    let documents = json!({
+        "authMd": guide.is_some(), "authorizationServer": server.is_some(), "protectedResource": resource.is_some(),
+    });
+    if guide.is_none() && server.is_none_or(|s| s.get("agent_auth").is_none()) {
+        if server.is_none() && resource.is_none() {
+            return json!({"found": false});
+        }
+        return json!({
+            "found": false,
+            "documents": documents,
+            "seen": "OAuth metadata seen, no agent_auth or /auth.md",
+        });
+    }
+    let issues = issues(origin, guide, server, resource);
+    let server = server.cloned().unwrap_or_default();
+    json!({
+        "found": true,
+        "ok": issues.is_empty(),
+        "documents": documents,
+        "identityTypes": server["agent_auth"]["identity_types_supported"],
+        "scopes": server["scopes_supported"],
+        "issues": issues,
+    })
 }
 
 pub fn issues(
@@ -214,5 +232,42 @@ mod tests {
         assert!(found("resource/bearer_methods_supported", json!(["query"])).contains("header"));
         let no_guide = issues(O, None, Some(&server()), Some(&resource()));
         assert_eq!(no_guide, ["/auth.md is missing"]);
+    }
+    #[test]
+    fn plain_oauth_is_not_sign_up() {
+        let malformed = summary(O, None, Some(&json!({"agent_auth":null})), None);
+        assert_eq!(malformed["found"], true);
+        assert_eq!(malformed["ok"], false);
+        let mut plain = server();
+        plain.as_object_mut().unwrap().remove("agent_auth");
+        for (s, r) in [
+            (Some(&plain), None),
+            (None, Some(resource())),
+            (Some(&plain), Some(resource())),
+        ] {
+            let out = summary(O, None, s, r.as_ref());
+            assert_eq!(out["found"], false, "{out}");
+            assert!(out["issues"].is_null() && out["seen"].is_string());
+        }
+        assert_eq!(summary(O, None, None, None), json!({"found": false}));
+    }
+    #[test]
+    fn sign_up_still_needs_every_document() {
+        let only_guide = summary(O, Some(GUIDE), None, None);
+        assert_eq!(only_guide["found"], true);
+        assert_eq!(
+            only_guide["issues"],
+            json!([format!("{SERVER} is missing")])
+        );
+        let only_server = summary(O, None, Some(&server()), None);
+        assert_eq!(only_server["ok"], false);
+        assert_eq!(
+            only_server["issues"],
+            json!([format!("{RESOURCE} is missing"), "/auth.md is missing"])
+        );
+        let mut plain = server();
+        plain.as_object_mut().unwrap().remove("agent_auth");
+        let issues = summary(O, Some(GUIDE), Some(&plain), Some(&resource()))["issues"].to_string();
+        assert!(issues.contains("agent_auth is missing"), "{issues}");
     }
 }

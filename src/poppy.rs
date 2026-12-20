@@ -1,6 +1,6 @@
 //! Read-only Poppy discovery. Never follow a supplied endpoint or redirect.
 use crate::Audit;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use reqwest::Url;
 use serde_json::{Value, json};
 
@@ -20,7 +20,14 @@ fn https(v: &Value) -> bool {
 fn contains(v: &Value, s: &str) -> bool {
     v.as_array().is_some_and(|a| a.iter().any(|x| x == s))
 }
-fn validate(origin: &str, m: &Value, r: Option<&Value>, server: Option<&Value>) -> Result<()> {
+/// Checks the manifest and the issuer binding. Returns a note when the issuer is on
+/// another host, which a same-origin audit cannot check.
+fn validate(
+    origin: &str,
+    m: &Value,
+    r: Option<&Value>,
+    server: Option<&Value>,
+) -> Result<Option<String>> {
     let url = Url::parse(origin)?;
     ensure!(
         url.scheme() == "https"
@@ -75,7 +82,7 @@ fn validate(origin: &str, m: &Value, r: Option<&Value>, server: Option<&Value>) 
             !signed && m["auth"].get("issuer").is_none(),
             "issuer or signed-in access requires resource metadata"
         );
-        return Ok(());
+        return Ok(None);
     };
     ensure!(
         !signed || m["auth"]["disabled"] != true,
@@ -87,14 +94,27 @@ fn validate(origin: &str, m: &Value, r: Option<&Value>, server: Option<&Value>) 
     );
     let servers = &resource["authorization_servers"];
     ensure!(
-        contains(servers, origin),
-        "external or missing issuer cannot be verified in a same-origin audit"
+        servers.as_array().is_some_and(|a| !a.is_empty()),
+        "missing authorization_servers in resource metadata"
     );
+    let entries = servers.as_array().unwrap();
     ensure!(
-        issuer == origin
-            || (m["auth"].get("issuer").is_none() && servers.as_array().unwrap().len() == 1),
-        "select the matching issuer"
+        entries
+            .iter()
+            .all(|u| https(u) && !u.as_str().unwrap().contains('?')),
+        "invalid authorization server URL"
     );
+    let selected = match m["auth"].get("issuer") {
+        Some(_) => issuer,
+        None if entries.len() == 1 => &entries[0],
+        None => anyhow::bail!("select the matching issuer"),
+    };
+    ensure!(entries.contains(selected), "select the matching issuer");
+    if selected != origin {
+        return Ok(Some(
+            "external issuer cannot be verified in a same-origin audit".into(),
+        ));
+    }
     let s = server.context("missing issuer metadata")?;
     ensure!(
         s["issuer"] == origin && contains(&s["protected_resources"], origin),
@@ -121,43 +141,33 @@ fn validate(origin: &str, m: &Value, r: Option<&Value>, server: Option<&Value>) 
             "missing HTTPS {endpoint}"
         );
     }
-    Ok(())
+    Ok(None)
 }
 
 impl Audit {
     pub fn poppy(&self) -> Result<Value> {
-        let read = |path: &str| -> Result<Option<Value>> {
+        let read = |path: &str| -> Result<(u16, Option<Value>)> {
             let res = self.read(path, "application/json", None)?;
-            if res.status == 404 {
-                return Ok(None);
-            }
-            ensure!(
-                res.status == 200 && !res.html(),
-                "{path}: expected JSON (HTTP {})",
-                res.status
-            );
-            Ok(Some(
-                serde_json::from_slice(&res.body)
-                    .with_context(|| format!("invalid JSON at {path}"))?,
-            ))
+            let doc = res.document().map_err(|e| anyhow!("{path}: {e}"))?;
+            Ok((res.status, doc))
         };
-        let Some(m) = read("/.well-known/poppy.json")? else {
-            return Ok(json!({"found":false}));
+        let (status, m) = read("/.well-known/poppy.json")?;
+        let Some(m) = m else {
+            return Ok(json!({"found":false,"status":status}));
         };
-        let r = read("/.well-known/oauth-protected-resource")?;
+        let r = read("/.well-known/oauth-protected-resource")?.1;
         let s = if r.is_some() {
-            read("/.well-known/oauth-authorization-server")?
+            read("/.well-known/oauth-authorization-server")?.1
         } else {
             None
         };
         let origin = self.base.origin().ascii_serialization();
-        let issues: Vec<_> = validate(&origin, &m, r.as_ref(), s.as_ref())
-            .err()
-            .into_iter()
-            .map(|e| e.to_string())
-            .collect();
+        let (issues, notes) = match validate(&origin, &m, r.as_ref(), s.as_ref()) {
+            Ok(note) => (vec![], Vec::from_iter(note)),
+            Err(e) => (vec![e.to_string()], vec![]),
+        };
         Ok(
-            json!({"found":true,"ok":issues.is_empty(),"issues":issues,"protocolVersion":m["protocol_version"],"signedOutOnly":r.is_none() || m["auth"]["disabled"]==true}),
+            json!({"found":true,"ok":issues.is_empty(),"issues":issues,"notes":notes,"protocolVersion":m["protocol_version"],"signedOutOnly":r.is_none() || m["auth"]["disabled"]==true}),
         )
     }
 }
@@ -193,5 +203,22 @@ mod tests {
         check(&m, &s).unwrap();
         m["organization"]["domain"] = json!("elsewhere.test");
         assert!(check(&m, &s).is_err());
+    }
+    #[test]
+    fn external_issuer_is_a_note() {
+        let o = "https://example.com";
+        let m = json!({"protocol_version":"1.0","organization":{"name":"Example","domain":"example.com"},"web":{}});
+        let r = json!({"resource":o,"authorization_servers":["https://auth.example.net"]});
+        let note = validate(o, &m, Some(&r), None).unwrap().unwrap();
+        assert!(note.contains("external issuer"));
+        let mut mismatch = m.clone();
+        mismatch["auth"] = json!({"issuer":o});
+        assert!(validate(o, &mismatch, Some(&r), None).is_err());
+        for invalid in [json!(null), json!("bad"), json!("http://other.test")] {
+            let r = json!({"resource":o,"authorization_servers":[invalid]});
+            assert!(validate(o, &m, Some(&r), None).is_err());
+        }
+        let r = json!({"resource":o,"authorization_servers":[]});
+        assert!(validate(o, &m, Some(&r), None).is_err());
     }
 }

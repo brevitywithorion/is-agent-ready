@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- Static previews respect HTML and Markdown quality weights, verify public skill links locally and fail on blocking audit errors. Discovery retains sitemap queries and validates sign-up declarations and Poppy issuer selection.
+
+- An optional document that answers with another status than 200, an HTML page or a body that is not JSON is now reported as missing, not wrong. This covers Poppy, the agent card, UCP and ACP discovery and the `.json` discovery files, so single-page apps, S3 and redirecting hosts no longer fail the audit. Only a 200 that claims to be JSON and does not parse is wrong.
+
+- Notes about what was not checked, such as a host other than the site or an `_a2a` record to compare with `--a2a`, are in a separate `notes` list. `audit` prints them as `review`, and they do not change the exit code.
+
+- Agent sign-up counts as found only with `/auth.md` or `agent_auth`. Plain OAuth metadata without either is reported as seen and missing, not wrong.
+
+- A broken JSON-LD block or a page that is not HTML no longer hides the rest of `audit --commerce`.
+
+- Count wildcard robots rules for AI crawlers and distinguish wildcard, explicit and mixed groups in content audits.
+
+- Address #5 with an optional Level 5 content profile, server evidence, Apache previews and tested static hosting examples.
+
+- Follow up to five same-origin redirects for `robots.txt`, the sitemap, `llms.txt` and the `.well-known` files, and list them in the JSON. A redirect to another host is still not followed.
+
+- Accept a sitemap that robots.txt declares with `Sitemap:` when `/sitemap.xml` is not there.
+
+- Read `Content-Signal` and `Content-Usage` rules in robots.txt. Level 5 accepts them as a content use policy, and `audit` says whether the policy came from a header or robots.txt.
+
+- Validate sitemap XML, including indexes, and report the results of same-origin fallback attempts.
+- Show Cloudflare and Nginx response hints. Add a source-only static preview companion that generates stack-specific changes and repeats the agent audit locally.
+
 - Add independent Rust audit categories for SEO, AEO and GEO with per-page JSON evidence and advisory findings.
 
 - Inspect JSON-LD offers, hosted Polar links and UCP/ACP discovery with `audit --commerce`.

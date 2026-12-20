@@ -63,6 +63,8 @@ cargo run --locked --quiet -- https://erkamyaman.dev --dns
 cargo run --locked --quiet -- https://rustanything.ai --dns
 ```
 
+Compare the returned SVCB targets with the zone files. For each domain, `_index._agents`, `_entries._agents` and `public-mcp` must target the domain itself. The `_mcp._agents` alias must target `public-mcp` under that domain. Review any off-host notes before release.
+
 Expect `found` and `ok` true, no `issues` and `resolversAgree` true. `dnssecValidated` is false because neither zone has DNSSEC, and the scanner accepts that. OpenDNS returned no answer for these SVCB records in our test, while Cloudflare, Google, Quad9, AdGuard and CleanBrowsing did.
 
 To roll back, delete only these six records in each zone. The score returns to 92 and nothing else changes. If the MCP path, the catalog path or HTTP/3 support changes, update the matching records in the same release.

@@ -1,4 +1,4 @@
-use crate::{Audit, DISCOVERY, open, report, resolve};
+use crate::{Audit, open, report, resolve};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::Url;
 use serde_json::{Value, json};
@@ -14,6 +14,7 @@ struct Plan {
     commerce: bool,
     dns: bool,
     level: bool,
+    content: bool,
     active: bool,
     json: bool,
 }
@@ -34,6 +35,7 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
         commerce: false,
         dns: false,
         level: false,
+        content: false,
         active: false,
         json: false,
     };
@@ -55,6 +57,13 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
             "--json" => p.json = true,
             "--active" => p.active = true,
             "--authorized" => authorized = Some(args.next().context("--authorized needs a host")?),
+            "--profile" => {
+                ensure!(
+                    args.next().as_deref() == Some("content"),
+                    "Expected --profile content"
+                );
+                p.content = true;
+            }
             "--level" => {
                 ensure!(
                     args.next().as_deref() == Some("5"),
@@ -67,6 +76,10 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
             _ => p.paths.push(arg),
         }
     }
+    ensure!(
+        !p.content || p.level,
+        "--profile content requires --level 5"
+    );
     if p.active {
         let host = p.target.host_str().unwrap_or_default();
         ensure!(
@@ -120,10 +133,7 @@ fn audit(a: &Audit, p: &Plan) -> Value {
                 page
             })
             .collect();
-        out["discovery"] = json!({});
-        for path in DISCOVERY {
-            out["discovery"][path] = report(a.discover(path));
-        }
+        out["discovery"] = a.discovery();
     }
     if p.a2a {
         out["a2a"] = report(a.a2a());
@@ -144,27 +154,84 @@ fn audit(a: &Audit, p: &Plan) -> Value {
         out["active"] = report(a.active());
     }
     if p.level {
-        out["level"] = level(&out);
+        out["level"] = if p.content {
+            content_level(&out)
+        } else {
+            level(&out)
+        };
     }
-    let wrong = rows(&out).iter().any(|r| r.0 == Mark::Wrong);
-    out["ok"] = json!(!wrong && out["level"]["met"] != false);
+    out["ok"] = json!(passed(&out));
+    if p.content {
+        out["hasErrors"] = json!(rows(&out).iter().any(|row| row.0 == Mark::Wrong));
+    }
     out
+}
+
+/// Nothing is wrong, and a requested level is met.
+fn passed(out: &Value) -> bool {
+    !rows(out).iter().any(|r| r.0 == Mark::Wrong) && out["level"]["met"] != false
+}
+
+fn served(out: &Value, path: &str) -> bool {
+    let d = &out["discovery"][path];
+    d["status"] == 200 && d["warning"].is_null() && d["error"].is_null()
+}
+
+fn content_level(out: &Value) -> Value {
+    let page = &out["pages"][0];
+    let robots = &out["discovery"]["/robots.txt"];
+    let needs = [
+        (
+            "Robots rules",
+            served(out, "/robots.txt") && robots["rules"] == true,
+        ),
+        ("Sitemap", served(out, "/sitemap.xml")),
+        ("Discovery Link header", page["discoveryLink"] == true),
+        (
+            "Markdown negotiation",
+            page["status"][0] == 200
+                && page["types"][0]
+                    .as_str()
+                    .and_then(|t| t.split(';').next())
+                    .is_some_and(|t| t.trim().eq_ignore_ascii_case("text/html"))
+                && page["status"][2] == 200
+                && page["markdown"] == true
+                && page["varies"] == true
+                && page["htmlVaries"] == true
+                && page["htmlRestored"] == true,
+        ),
+        ("AI bot rules", robots["aiBotRules"] == true),
+        (
+            "Content use policy",
+            page["policy"].is_string() || robots["policy"].is_string(),
+        ),
+    ];
+    json!({
+        "target":5,"profile":"content",
+        "basis":"Local static content checks. DNS-AID and Search for Agents are advisory.",
+        "met":needs.iter().all(|n|n.1),
+        "needs":needs.iter().map(|(name,ok)|json!({"name":name,"ok":ok})).collect::<Vec<_>>(),
+        "advisory":{
+            "dnsAid":out["dnsAid"]["ok"],
+            "searchForAgents":page["searchAdvertised"]==true && served(out,"/.well-known/search?q=about"),
+        }
+    })
 }
 
 /// Our own reading of what Level 5 needs. Cloudflare's scanner decides its own level.
 fn level(out: &Value) -> Value {
     let page = &out["pages"][0];
-    let served = |path: &str| {
-        let d = &out["discovery"][path];
-        d["status"] == 200 && d["warning"].is_null() && d["error"].is_null()
-    };
+    let served = |path: &str| served(out, path);
     let needs = [
         ("Pages as Markdown", page["markdown"] == true),
         (
             "robots.txt and a sitemap",
             served("/robots.txt") && served("/sitemap.xml"),
         ),
-        ("Content use policy", page["policy"].is_string()),
+        (
+            "Content use policy",
+            page["policy"].is_string() || out["discovery"]["/robots.txt"]["policy"].is_string(),
+        ),
         (
             "Catalogs for agents",
             served("/.well-known/api-catalog") && served("/.well-known/ai-catalog.json"),
@@ -248,6 +315,17 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
     }
     for page in out["pages"].as_array().into_iter().flatten() {
         let path = page["path"].as_str().unwrap_or_default();
+        if let Some(server) = page["server"].as_str().filter(|s| !s.is_empty()) {
+            add(Mark::Fine, format!("{path} Server: {server}"));
+        }
+        if page["cfRay"] == true {
+            add(Mark::Fine, format!("{path} CF-Ray present"));
+        }
+        if let Some(stacks) = page["infrastructure"].as_array() {
+            for stack in stacks.iter().filter_map(Value::as_str) {
+                add(Mark::Fine, format!("{path} response suggests {stack}"));
+            }
+        }
         match (&page["error"], page["markdown"] == true) {
             (Value::String(e), _) => add(Mark::Wrong, format!("{path}: {e}")),
             (_, true) if page["alternate"].is_null() => {
@@ -274,9 +352,73 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
                 format!("{path}: the first skill does not match its fingerprint"),
             );
         } else if d["status"] == 200 && d["warning"].is_null() {
-            add(Mark::Fine, path.clone());
+            let label = match d["resolvedPath"].as_str() {
+                Some(dest) if d["source"] == "robots.txt" => {
+                    format!("Sitemap {dest}, declared in robots.txt")
+                }
+                Some(dest) => format!("{path} via {dest}"),
+                None => path.clone(),
+            };
+            add(Mark::Fine, label);
+            if let Some(source) = d["aiBotRuleSource"].as_str() {
+                add(Mark::Fine, format!("AI bot rules in {path} ({source})"));
+            }
+        } else if let Some(reason) = d["notFollowed"].as_str() {
+            add(
+                Mark::Missing,
+                format!("{path} redirect not followed ({reason})"),
+            );
         } else {
             add(Mark::Missing, path.clone());
+        }
+    }
+    if out["discovery"].is_object() {
+        let headers = out["pages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| Some((p["path"].as_str()?, p["policy"].as_str()?)))
+            .collect::<Vec<_>>();
+        for (path, policy) in &headers {
+            add(
+                Mark::Fine,
+                format!("Content use policy in the Content-Signal header of {path}: {policy}"),
+            );
+        }
+        let rules = out["discovery"]["/robots.txt"]["policies"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if let Some(first) = rules.first() {
+            let agents = first["userAgents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
+            let group = if agents.is_empty() {
+                "outside a group".to_owned()
+            } else {
+                format!("for {}", agents.join(", "))
+            };
+            let more = match rules.len() {
+                1 => String::new(),
+                n => format!(", and {} more", n - 1),
+            };
+            add(
+                Mark::Fine,
+                format!(
+                    "Content use policy in robots.txt {group}: {}: {}{more}",
+                    first["rule"].as_str().unwrap_or_default(),
+                    first["value"].as_str().unwrap_or_default()
+                ),
+            );
+        }
+        if headers.is_empty() && rules.is_empty() {
+            add(
+                Mark::Missing,
+                "Content use policy, in a Content-Signal header or robots.txt".into(),
+            );
         }
     }
     for (key, name) in [
@@ -286,21 +428,36 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
         ("poppy", "Poppy discovery (optional)"),
         ("dnsAid", "DNS discovery"),
     ] {
+        let problem = if key == "dnsAid" && out["level"]["profile"] == "content" {
+            Mark::Review
+        } else {
+            Mark::Wrong
+        };
         let part = &out[key];
         if part.is_null() {
             continue;
         }
         if let Some(e) = part["error"].as_str() {
-            add(Mark::Wrong, format!("{name}: {e}"));
+            add(problem, format!("{name}: {e}"));
         } else if part["found"] != true {
-            add(Mark::Missing, name.into());
+            match part["seen"].as_str() {
+                Some(seen) => add(Mark::Missing, format!("{name} ({seen})")),
+                None => add(Mark::Missing, name.into()),
+            }
         } else if part["ok"] == true {
             add(Mark::Fine, name.into());
         }
         for issue in part["issues"].as_array().into_iter().flatten() {
             add(
-                Mark::Wrong,
+                problem,
                 format!("{name}: {}", issue.as_str().unwrap_or_default()),
+            );
+        }
+        // Notes say what was not checked. They are not mistakes and leave `ok` alone.
+        for note in part["notes"].as_array().into_iter().flatten() {
+            add(
+                Mark::Review,
+                format!("{name}: {}", note.as_str().unwrap_or_default()),
             );
         }
     }
@@ -346,8 +503,8 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
             ),
         );
     }
-    if let Some(status) = commerce["acpStatus"].as_u64() {
-        if status == 200 {
+    if commerce["acpStatus"].is_u64() {
+        if commerce["acp"].is_object() {
             add(
                 Mark::Fine,
                 format!("ACP advertised services {}", commerce["acp"]["services"]),
@@ -396,6 +553,25 @@ fn words(out: &Value) -> String {
             .filter(|n| n["ok"] != true)
             .filter_map(|n| n["name"].as_str())
             .collect();
+        if out["level"]["profile"] == "content" {
+            let advisory = &out["level"]["advisory"];
+            let status = |v: &Value| match v.as_bool() {
+                Some(true) => "found",
+                Some(false) => "missing",
+                None => "not checked",
+            };
+            text += &format!(
+                "\nContent profile · DNS-AID {} · Search for Agents {} (advisory)\n",
+                status(&advisory["dnsAid"]),
+                status(&advisory["searchForAgents"])
+            );
+            if left.is_empty() {
+                text += "Level 5 content checks passed.\n";
+            } else {
+                text += &format!("Level 5 content still needs: {}.\n", left.join(", "));
+            }
+            return text;
+        }
         text += &if left.is_empty() {
             "\nLevel 5: nothing is missing in our reading. Confirm it with Cloudflare's scanner, every check on.\n".to_string()
         } else {
@@ -411,6 +587,52 @@ mod tests {
     fn ask(line: &str) -> Result<Plan> {
         plan(line.split_whitespace().map(String::from))
     }
+    #[test]
+    fn content_profile_is_explicit() {
+        assert!(ask("https://example.org --profile content").is_err());
+        assert!(ask("https://example.org --level 5 --profile unknown").is_err());
+        let p = ask("https://example.org --profile content --level 5").unwrap();
+        assert!(p.content && p.pages && p.a2a && p.auth && !p.dns);
+        assert!(!ask("https://example.org --level 5").unwrap().content);
+    }
+
+    #[test]
+    fn static_content_can_pass_without_a_backend() {
+        let mut data = json!({"base":"https://example.org",
+            "pages":[{"status":[200,200,200],"types":["text/html; charset=utf-8"],"markdown":true,"varies":true,"htmlVaries":true,"htmlRestored":true,"discoveryLink":true}],
+            "discovery":{"/robots.txt":{"rules":true,"aiBotRules":true,"policy":"ai-train=no","status":200},"/sitemap.xml":{"status":200}},
+            "auth":{"found":false},"a2a":{"found":false}
+        });
+        assert_eq!(level(&data)["met"], false);
+        data["level"] = content_level(&data);
+        assert_eq!(data["level"]["met"], true);
+        assert!(words(&data).contains("missing  A2A agent card"));
+        assert!(words(&data).contains("DNS-AID not checked"));
+        assert!(!rows(&data).iter().any(|row| row.0 == Mark::Wrong));
+        data["pages"][0]["types"][0] = json!("text/markdown");
+        assert_eq!(content_level(&data)["met"], false);
+        data["pages"][0]["types"][0] = json!("text/html");
+        data["dnsAid"] = json!({"found":true,"ok":false,"issues":["mismatch"]});
+        assert!(passed(&data));
+        assert!(rows(&data).contains(&(Mark::Review, "DNS discovery: mismatch".into())));
+        data["level"]["profile"] = json!("full");
+        assert!(!passed(&data));
+        data["level"]["profile"] = json!("content");
+        for field in [
+            "discoveryLink",
+            "varies",
+            "htmlVaries",
+            "htmlRestored",
+            "markdown",
+        ] {
+            data["pages"][0][field] = json!(false);
+            assert_eq!(content_level(&data)["met"], false);
+            data["pages"][0][field] = json!(true);
+        }
+        data["discovery"]["/robots.txt"]["aiBotRules"] = json!(false);
+        assert_eq!(content_level(&data)["met"], false);
+    }
+
     #[test]
     fn plain_audit_reads_everything_but_dns() {
         let p = ask("https://example.com").unwrap();
@@ -461,6 +683,29 @@ mod tests {
         assert_eq!(rows[1], (Mark::Wrong, "Agent sign-up: issuer".into()));
     }
     #[test]
+    fn notes_are_for_review_and_keep_ok() {
+        let note = "https://api.example.net/a2a is on another host and was not checked";
+        let out = json!({"a2a": {"found": true, "ok": true, "issues": [], "notes": [note]},
+            "dnsAid": {"found": true, "ok": true, "issues": [], "notes": ["_a2a._agents.example.com: compare this with --a2a, which reads the agent card"]},
+            "poppy": {"found": true, "ok": true, "issues": [], "notes": ["external issuer cannot be verified in a same-origin audit"]}});
+        let rows = rows(&out);
+        assert_eq!(rows[1], (Mark::Review, format!("A2A agent card: {note}")));
+        assert!(passed(&out));
+        assert_eq!(rows.iter().filter(|r| r.0 == Mark::Review).count(), 3);
+        assert!(words(&out).contains("review   A2A agent card: https://api.example.net"));
+    }
+    #[test]
+    fn plain_oauth_is_missing_sign_up() {
+        let out = json!({"auth": {"found": false, "seen": "OAuth metadata seen, no agent_auth or /auth.md"}});
+        assert_eq!(
+            rows(&out),
+            [(
+                Mark::Missing,
+                "Agent sign-up (OAuth metadata seen, no agent_auth or /auth.md)".into()
+            )]
+        );
+    }
+    #[test]
     fn markdown_without_a_link_is_not_called_different() {
         let marks = |page: Value| -> Vec<Mark> {
             rows(&json!({"pages": [page]}))
@@ -484,6 +729,44 @@ mod tests {
             [Mark::Fine]
         );
     }
+    #[test]
+    fn sitemap_evidence_in_both_profiles() {
+        let mut out = json!({"pages":[{}],"discovery":{"/robots.txt":{"status":200,"rules":true},
+            "/sitemap.xml":{"status":200,"resolvedPath":"/map.xml","source":"robots.txt"}}});
+        for (profile, name) in [
+            (level(&out), "robots.txt and a sitemap"),
+            (content_level(&out), "Sitemap"),
+        ] {
+            assert!(
+                profile["needs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|n| n["name"] == name && n["ok"] == true)
+            );
+        }
+        assert!(words(&out).contains("Sitemap /map.xml, declared in robots.txt"));
+        out["discovery"]["/sitemap.xml"] = json!({"status":301,"notFollowed":"Too many redirects"});
+        assert!(words(&out).contains("redirect not followed (Too many redirects)"));
+    }
+
+    #[test]
+    fn policy_evidence_in_reports() {
+        let mut out = json!({"pages":[{"path":"/"}],"discovery":{"/robots.txt":{"status":200,"policy":"search=yes",
+            "policies":[{"rule":"Content-Signal","userAgents":["*"],"value":"search=yes"}]}}});
+        assert!(
+            words(&out)
+                .contains("Content use policy in robots.txt for *: Content-Signal: search=yes")
+        );
+        out["discovery"] = json!({});
+        assert!(words(&out).contains("missing  Content use policy"));
+        out["pages"][0]["policy"] = json!("ai-train=no");
+        assert!(
+            words(&out)
+                .contains("Content use policy in the Content-Signal header of /: ai-train=no")
+        );
+    }
+
     #[test]
     fn level_names_what_is_left() {
         let out =

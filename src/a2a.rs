@@ -9,11 +9,10 @@ impl Audit {
     /// The public Agent Card, held against A2A 1.0 and the site's other catalogs. Only reads.
     pub fn a2a(&self) -> Result<Value> {
         let reply = self.read(CARD, "application/json", None)?;
-        if reply.status == 404 || reply.html() {
+        let Some(card) = reply.document()? else {
             return Ok(json!({"found": false, "status": reply.status}));
-        }
-        let card: Value = serde_json::from_slice(&reply.body)?;
-        let mut issues = card_issues(&card, &self.base);
+        };
+        let mut issues = card_issues(&card);
         if !reply.mime().contains("json") {
             issues.push(format!("the card is served as {}", reply.mime()));
         }
@@ -48,6 +47,7 @@ impl Audit {
             out["mcpToolsWithoutSimilarSkill"] = json!(unmatched(&tools["tools"], &card["skills"]));
         }
         out["issues"] = json!(issues);
+        out["notes"] = json!(card_notes(&card, &self.base));
         Ok(out)
     }
     fn same_path(&self, url: &Value, wanted: &str) -> bool {
@@ -68,7 +68,7 @@ fn names<'a>(list: &'a Value, key: &str) -> Vec<&'a str> {
         .collect()
 }
 
-pub fn card_issues(card: &Value, base: &reqwest::Url) -> Vec<String> {
+pub fn card_issues(card: &Value) -> Vec<String> {
     let mut out = spec::differences(card, "AgentCard");
     for i in card["supportedInterfaces"].as_array().into_iter().flatten() {
         let (url, version) = (
@@ -77,9 +77,6 @@ pub fn card_issues(card: &Value, base: &reqwest::Url) -> Vec<String> {
         );
         match reqwest::Url::parse(url) {
             Ok(u) if u.scheme() != "https" => out.push(format!("{url} does not use HTTPS")),
-            Ok(u) if u.origin() != base.origin() && !crate::is_local(base) => {
-                out.push(format!("{url} is on another host and was not checked"))
-            }
             Ok(_) => {}
             Err(_) => out.push(format!("{url} is not a full address")),
         }
@@ -120,6 +117,22 @@ pub fn card_issues(card: &Value, base: &reqwest::Url) -> Vec<String> {
     out
 }
 
+/// Interfaces on another host. A2A allows them, but this audit only reads the site itself.
+pub fn card_notes(card: &Value, base: &reqwest::Url) -> Vec<String> {
+    card["supportedInterfaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| i["url"].as_str())
+        .filter(|url| {
+            reqwest::Url::parse(url).is_ok_and(|u| {
+                u.scheme() == "https" && u.origin() != base.origin() && !crate::is_local(base)
+            })
+        })
+        .map(|url| format!("{url} is on another host and was not checked"))
+        .collect()
+}
+
 /// Text that looks like a live credential. Only says that it is there, never repeats it.
 pub fn secret(text: &str) -> bool {
     regex::Regex::new(
@@ -153,7 +166,7 @@ mod tests {
     fn issues(change: impl Fn(&mut Value)) -> String {
         let mut c = card();
         change(&mut c);
-        card_issues(&c, &"https://example.com".parse().unwrap()).join("\n")
+        card_issues(&c).join("\n")
     }
     #[test]
     fn cards() {
@@ -162,10 +175,12 @@ mod tests {
             issues(|c| c["supportedInterfaces"][0]["url"] = json!("http://example.com/a2a"))
                 .contains("HTTPS")
         );
-        assert!(
-            issues(|c| c["supportedInterfaces"][0]["url"] = json!("https://evil.test/a2a"))
-                .contains("another host")
-        );
+        let mut elsewhere = card();
+        elsewhere["supportedInterfaces"][0]["url"] = json!("https://api.example.net/a2a/v1");
+        let base = "https://example.com".parse().unwrap();
+        assert!(card_issues(&elsewhere).is_empty());
+        assert!(card_notes(&elsewhere, &base)[0].contains("another host"));
+        assert!(card_notes(&card(), &base).is_empty());
         assert!(
             issues(|c| c["supportedInterfaces"][0]["protocolVersion"] = json!("0.3"))
                 .contains("0.3")

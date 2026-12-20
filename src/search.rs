@@ -1,6 +1,5 @@
 //! Passive checks on server HTML. No JavaScript, off-site fetches or inferred rankings.
-use crate::{Audit, Reply, resolve};
-use anyhow::{Result, ensure};
+use crate::Audit;
 use reqwest::Url;
 use scraper::{ElementRef, Html, Selector};
 use serde_json::{Value, json};
@@ -290,23 +289,8 @@ fn analyze(
 }
 
 impl Audit {
-    fn search_get(&self, path: &str, accept: &str) -> Result<(Url, Reply, usize)> {
-        let mut url = resolve(&self.base, path)?;
-        url.set_fragment(None);
-        for n in 0..=5 {
-            let r = self.read(url.as_str(), accept, None)?;
-            if !matches!(r.status, 301 | 302 | 303 | 307 | 308) {
-                return Ok((url, r, n));
-            }
-            let location = r.header("location");
-            ensure!(!location.is_empty(), "Redirect without location");
-            url = resolve(&url, location)?;
-            url.set_fragment(None);
-        }
-        anyhow::bail!("Too many redirects")
-    }
     pub(super) fn search(&self, paths: &[String], categories: &[&str], out: &mut Value) {
-        let robots = self.search_get("/robots.txt", "text/plain").ok();
+        let robots = self.follow_get("/robots.txt", "text/plain").ok();
         let rules = robots.as_ref().and_then(|(_, r, _)| match r.status {
             404 | 410 => Some(String::new()),
             200 if !r.html() => Some(r.text().into_owned()),
@@ -323,7 +307,7 @@ impl Audit {
                         .map(|(_, v)| v.trim())
                 })
                 .unwrap_or("/sitemap.xml");
-            if let Ok((_, r, _)) = self.search_get(path, "application/xml")
+            if let Ok((_, r, _)) = self.follow_get(path, "application/xml")
                 && r.status == 200
             {
                 map = sitemap(&r.text())
@@ -333,7 +317,7 @@ impl Audit {
             out[*key] = json!([])
         }
         for path in paths {
-            let result = self.search_get(path, "text/html");
+            let result = self.follow_get(path, "text/html");
             let mut data = match result {
                 Ok((url, r, hops))
                     if r.status == 200

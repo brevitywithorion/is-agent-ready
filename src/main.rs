@@ -2,6 +2,7 @@ mod a2a;
 mod active;
 mod auth;
 mod commerce;
+mod discovery;
 mod dns;
 mod poppy;
 mod report;
@@ -64,6 +65,40 @@ impl Reply {
             .collect::<String>()
             .to_ascii_lowercase();
         start.starts_with("<html") || start.starts_with("<!doctype")
+    }
+    /// An optional JSON document. Any status but 200, an HTML page or a body that is not
+    /// JSON means it is not there. Only a 200 that claims JSON, by its type or its first
+    /// character, and does not parse is an error.
+    fn document(&self) -> Result<Option<Value>> {
+        if self.status != 200 || self.html() {
+            return Ok(None);
+        }
+        match serde_json::from_slice(&self.body) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if self.claims_json() => bail!("invalid JSON: {e}"),
+            Err(_) => Ok(None),
+        }
+    }
+    fn varies_by_accept(&self) -> bool {
+        self.headers
+            .get_all("vary")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .any(|s| s.trim().eq_ignore_ascii_case("accept"))
+    }
+    fn json_type(&self) -> bool {
+        let mime = self
+            .mime()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        mime.ends_with("/json") || mime.ends_with("+json")
+    }
+    fn claims_json(&self) -> bool {
+        self.json_type() || self.text().trim_start().starts_with(['{', '['])
     }
 }
 /// The tool's own machine, where a site is developed under its public name.
@@ -158,8 +193,31 @@ impl Audit {
         let again = self.read(path, "text/html,text/markdown;q=0", None)?;
         let pat =
             regex::Regex::new(r#"(?i)<([^>]+)>;\s*rel="?alternate"?;\s*type="?text/markdown"#)?;
-        let mut info = json!({"status":[h.status,m.status,again.status],"types":[h.mime(),m.mime(),again.mime()],"htmlRestored":again.mime().starts_with("text/html"),"markdown":m.status==200 && m.mime().starts_with("text/markdown") && !m.html(),"varies":m.header("vary").split(',').any(|s|s.trim().eq_ignore_ascii_case("accept")),"alternateMatches":false,"searchAdvertised":h.text().contains("agent:endpoint"),"webmcpHint":regex::Regex::new("(?i)webmcp|modelContext")?.is_match(&h.text())});
-        if m.headers.contains_key("content-signal") {
+        let mut info = json!({"status":[h.status,m.status,again.status],"types":[h.mime(),m.mime(),again.mime()],"htmlRestored":again.mime().starts_with("text/html"),"markdown":m.status==200 && m.mime().starts_with("text/markdown") && !m.html(),"varies":m.varies_by_accept(),"htmlVaries":h.varies_by_accept() && again.varies_by_accept(),"alternateMatches":false,"searchAdvertised":h.text().contains("agent:endpoint"),"webmcpHint":regex::Regex::new("(?i)webmcp|modelContext")?.is_match(&h.text())});
+        let server = h.header("server").to_ascii_lowercase();
+        let mut detected = Vec::new();
+        if h.headers.contains_key("cf-ray") || server.contains("cloudflare") {
+            detected.push("cloudflare");
+        }
+        if server.contains("nginx") {
+            detected.push("nginx");
+        }
+        if server.contains("apache") {
+            detected.push("apache");
+        }
+        info["server"] = json!(h.header("server"));
+        info["cfRay"] = json!(h.headers.contains_key("cf-ray"));
+        let discovery_link = regex::Regex::new(
+            r#"(?i)<[^>]+>\s*;[^,]*\brel\s*=\s*"?(?:alternate|service-doc|service-desc|api-catalog|ai-catalog|describedby)(?:"|;|,|\s|$)"#,
+        )?;
+        info["discoveryLink"] = json!(
+            h.headers
+                .get_all("link")
+                .iter()
+                .any(|v| discovery_link.is_match(v.to_str().unwrap_or_default()))
+        );
+        info["infrastructure"] = json!(detected);
+        if !m.header("content-signal").trim().is_empty() {
             info["policy"] = json!(m.header("content-signal"))
         }
         for link in m.headers.get_all("link") {
@@ -171,37 +229,6 @@ impl Audit {
                     info["alternateMatches"] = json!(a.status == 200 && a.body == m.body)
                 }
                 break;
-            }
-        }
-        Ok(info)
-    }
-    fn discover(&self, path: &str) -> Result<Value> {
-        let r = self.read(path, "*/*", None)?;
-        let mut info = json!({"status":r.status,"type":r.mime()});
-        if r.status == 200 {
-            if r.html() {
-                info["warning"] = json!("HTML fallback")
-            } else if path.ends_with(".json") || path.ends_with("api-catalog") {
-                let v: Value = serde_json::from_slice(&r.body)?;
-                info["fields"] = json!(
-                    v.as_object()
-                        .context("Expected JSON object")?
-                        .keys()
-                        .take(12)
-                        .collect::<Vec<_>>()
-                );
-                let skill = &v["skills"][0];
-                if path.ends_with("agent-skills/index.json")
-                    && let (Some(url), Some(digest)) =
-                        (skill["url"].as_str(), skill["digest"].as_str())
-                    && resolve(&self.base, url)?
-                        .path()
-                        .starts_with("/.well-known/agent-skills/")
-                {
-                    let file = self.read(url, "*/*", None)?;
-                    info["firstDigestMatches"] =
-                        json!(file.status == 200 && digest == fingerprint(&file.body));
-                }
             }
         }
         Ok(info)
@@ -291,18 +318,20 @@ impl Audit {
             .filter(|r| r.status == 200)
             .and_then(|r| serde_json::from_slice(&r.body).ok())
             .unwrap_or_default();
-        issues.extend(matches_site(
+        let (found, notes) = matches_site(
             &first,
             host,
             &served,
             has_catalog,
             card["transport"]["endpoint"].as_str(),
-        ));
+        );
+        issues.extend(found);
         Ok(json!({
             "found": !first.entries.is_empty(),
             "ok": !first.entries.is_empty() && issues.is_empty(),
             "entries": first.seen,
             "issues": issues,
+            "notes": notes,
             "resolvers": dns::RESOLVERS.map(|(name, _)| name),
             "resolversAgree": agree,
             "dnssecValidated": !first.entries.is_empty() && first.entries.iter().all(|e| e.signed),
@@ -347,8 +376,8 @@ fn matches_site(
     served: &Served,
     has_catalog: bool,
     endpoint: Option<&str>,
-) -> Vec<String> {
-    let mut out = Vec::new();
+) -> (Vec<String>, Vec<String>) {
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
     for e in &view.entries {
         let label = e.name.split('.').next().unwrap_or_default();
         for r in &e.service {
@@ -358,7 +387,7 @@ fn matches_site(
                 r.target.trim_end_matches('.')
             };
             if target != host {
-                out.push(format!(
+                notes.push(format!(
                     "{}: {target} is another host and was not checked",
                     e.name
                 ));
@@ -388,13 +417,13 @@ fn matches_site(
             }
         }
         if label == "_a2a" {
-            out.push(format!(
+            notes.push(format!(
                 "{}: compare this with --a2a, which reads the agent card",
                 e.name
             ));
         }
     }
-    out
+    (out, notes)
 }
 const USAGE: &str = "\
 Check whether a website is ready for AI agents. Prints JSON.
@@ -420,6 +449,7 @@ Audit options:
   --commerce  Inspect page offers, Polar links and UCP/ACP discovery (GET only)
   --poppy     Check optional Personal Agent Protocol discovery and issuer binding
   --level 5   Check everything we know Level 5 needs
+  --profile content  With --level 5, require static content checks only
   --a2a       Check the A2A agent card
   --auth      Check /auth.md and the OAuth metadata
   --dns       Check the DNS discovery records at two public resolvers
@@ -498,9 +528,7 @@ fn main() -> Result<()> {
         page["path"] = json!(path);
         out["pages"].as_array_mut().unwrap().push(page)
     }
-    for path in DISCOVERY {
-        out["discovery"][path] = report(a.discover(path))
-    }
+    out["discovery"] = a.discovery();
     if dns {
         out["dnsAid"] = report(a.dns());
     }
@@ -517,6 +545,48 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A reply as a site could send it, for checks that need no network.
+    pub fn reply(status: u16, mime: &str, body: &str) -> Reply {
+        let mut headers = HeaderMap::new();
+        if !mime.is_empty() {
+            headers.insert("content-type", mime.parse().unwrap());
+        }
+        Reply {
+            status,
+            version: Version::HTTP_11,
+            headers,
+            body: body.into(),
+        }
+    }
+    #[test]
+    fn only_a_document_that_claims_json_can_be_invalid() {
+        for (status, mime, body) in [
+            (200, "text/html", "<!doctype html><div id=app></div>"),
+            (200, "text/html", "<div id=app></div>"),
+            (200, "text/plain", ""),
+            (200, "text/plain", "Not found"),
+            (
+                403,
+                "application/xml",
+                "<Error><Code>AccessDenied</Code></Error>",
+            ),
+            (308, "text/plain", "Redirecting..."),
+            (404, "application/json", "{\"error\":\"not found\"}"),
+            (500, "application/json", "{"),
+        ] {
+            let found = reply(status, mime, body).document();
+            assert!(matches!(found, Ok(None)), "{status} {mime} {body}");
+        }
+        for (mime, body) in [
+            ("application/json", ""),
+            ("Application/JSON; charset=utf-8", ""),
+            ("text/plain", "{\"a\":"),
+        ] {
+            assert!(reply(200, mime, body).document().is_err(), "{mime} {body}");
+        }
+        let doc = reply(200, "text/plain", "{\"a\":1}").document().unwrap();
+        assert_eq!(doc, Some(json!({"a": 1})));
+    }
     #[test]
     fn scope() {
         let base = Url::parse("https://example.org").unwrap();
@@ -577,6 +647,7 @@ mod tests {
                 catalog,
                 card,
             )
+            .0
         };
         let card = Some("https://example.com/mcp");
         assert!(check("path=/mcp", true, true, card).is_empty());
@@ -584,6 +655,27 @@ mod tests {
         assert_eq!(check("path=/mcp", true, false, card).len(), 1);
         assert_eq!(check("path=/old", true, true, card).len(), 1);
         assert_eq!(check("path=/mcp", true, true, None).len(), 1);
+    }
+    #[test]
+    fn unchecked_records_are_notes() {
+        use dns::tests::{Zone, service};
+        let zone = Zone::default()
+            .svcb("_a2a._agents.example.com", service("example.com.", &["h2"]))
+            .svcb(
+                "_mcp._agents.example.com",
+                service("mcp.example.net.", &["h2"]),
+            );
+        let view = look(&zone, "example.com").unwrap();
+        let served = Served {
+            h2: true,
+            h3: false,
+        };
+        let card = Some("https://example.com/mcp");
+        let (issues, notes) = matches_site(&view, "example.com", &served, true, card);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("mcp.example.net is another host"));
+        assert!(notes[1].contains("compare this with --a2a"));
     }
     #[test]
     fn arguments() {
