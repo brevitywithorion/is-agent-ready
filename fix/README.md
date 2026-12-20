@@ -64,7 +64,7 @@ retain the existing bindings and routes. For Nginx, inspect agent-ready.conf
 and merge the locations into the static server using the generated public
 root. Avoid duplicate locations and retain access restrictions, caching and
 security headers. Nginx add_header directives can change header inheritance.
-For Apache, see the [static hosting guide](../references/static-hosting.md).
+For Apache, see the [static preview guide](../references/static-preview.md).
 These are reviewable bundles. They do not modify an existing proxy, SSR
 application or running service.
 
