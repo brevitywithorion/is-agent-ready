@@ -1,0 +1,18 @@
+{
+  "name": "is-agent-ready",
+  "version": "0.1.0",
+  "description": "Check what an AI agent finds on your website with a native Rust CLI.",
+  "keywords": ["ai-agents", "agent-readiness", "mcp", "webmcp", "a2a", "dns-aid", "cli", "rust"],
+  "license": "MIT",
+  "author": "Erkam Yaman (https://github.com/erkamyaman)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/erkamyaman/is-agent-ready.git",
+    "directory": "npm"
+  },
+  "homepage": "https://github.com/erkamyaman/is-agent-ready#readme",
+  "bin": { "is-agent-ready": "bin/is-agent-ready.cjs" },
+  "engines": { "node": ">=18" },
+  "files": ["bin", "binaries", "LICENSE-MIT"],
+  "scripts": { "prepack": "node check-package.cjs" }
+}
