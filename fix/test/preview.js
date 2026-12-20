@@ -142,6 +142,13 @@ for (const mode of ["redirect", "fallback", "loop", "offsite"]) {
     const valid = ["redirect", "fallback"].includes(mode);
     assert.equal(need("Sitemap"), valid);
     if (valid) assert.equal(data.discovery["/sitemap.xml"].resolvedPath, "/maps/index.xml");
+    const map = data.discovery["/sitemap.xml"];
+    if (mode === "redirect") assert.deepEqual(map.redirectChain, ["/maps/start", "/maps/index.xml"]);
+    if (mode === "fallback") {
+      assert.equal(map.original.warning, "HTML fallback");
+      assert.equal(map.declared[0].result.status, 200);
+    }
+    if (!valid) assert.ok(map.notFollowed);
     if (mode === "loop") assert.equal(redirects, 6);
     assert.equal(foreign, 0);
   });

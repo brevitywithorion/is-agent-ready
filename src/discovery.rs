@@ -1,27 +1,74 @@
 use super::*;
 
+/// Where a request ended after its redirects.
+struct Followed {
+    url: Url,
+    reply: Reply,
+    hops: Vec<Url>,
+    /// Why the last redirect was not followed.
+    stop: Option<String>,
+}
+/// Follows up to five redirects on the origin of `base`. A redirect to another origin,
+/// without a location or beyond the fifth is kept as the reply and not followed.
+fn follow(base: &Url, path: &str, mut get: impl FnMut(&Url) -> Result<Reply>) -> Result<Followed> {
+    let mut url = resolve(base, path)?;
+    url.set_fragment(None);
+    let mut hops = Vec::new();
+    loop {
+        let reply = get(&url)?;
+        if !matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(Followed {
+                url,
+                reply,
+                hops,
+                stop: None,
+            });
+        }
+        let next = match reply.header("location") {
+            "" => Err("Redirect without location".to_owned()),
+            _ if hops.len() == 5 => Err("Too many redirects".to_owned()),
+            location => resolve(&url, location).map_err(|e| e.to_string()),
+        };
+        match next {
+            Ok(mut next) => {
+                next.set_fragment(None);
+                hops.push(next.clone());
+                url = next;
+            }
+            Err(stop) => {
+                return Ok(Followed {
+                    url,
+                    reply,
+                    hops,
+                    stop: Some(stop),
+                });
+            }
+        }
+    }
+}
 impl Audit {
     pub(super) fn follow_get(&self, path: &str, accept: &str) -> Result<(Url, Reply, usize)> {
-        let mut url = resolve(&self.base, path)?;
-        url.set_fragment(None);
-        for n in 0..=5 {
-            let r = self.read(url.as_str(), accept, None)?;
-            if !matches!(r.status, 301 | 302 | 303 | 307 | 308) {
-                return Ok((url, r, n));
-            }
-            let location = r.header("location");
-            ensure!(!location.is_empty(), "Redirect without location");
-            url = resolve(&url, location)?;
-            url.set_fragment(None);
+        let f = follow(&self.base, path, |url| {
+            self.read(url.as_str(), accept, None)
+        })?;
+        if let Some(stop) = f.stop {
+            bail!("{stop}")
         }
-        anyhow::bail!("Too many redirects")
+        Ok((f.url, f.reply, f.hops.len()))
     }
     fn discover(&self, path: &str, requested: &str) -> Result<Value> {
-        let (url, r, hops) = self.follow_get(requested, "*/*")?;
+        let f = follow(&self.base, requested, |url| {
+            self.read(url.as_str(), "*/*", None)
+        })?;
+        let r = &f.reply;
         let mut info = json!({"status":r.status,"type":r.mime()});
-        if hops > 0 || requested != path {
-            info["resolvedPath"] = json!(url.path());
-            info["redirects"] = json!(hops);
+        if !f.hops.is_empty() || requested != path {
+            info["resolvedPath"] = json!(f.url.path());
+            info["redirects"] = json!(f.hops.len());
+            info["redirectChain"] = json!(f.hops.iter().map(Url::path).collect::<Vec<_>>());
+        }
+        if let Some(stop) = f.stop {
+            info["notFollowed"] = json!(stop);
         }
         if r.status == 200 {
             if r.html() {
@@ -67,20 +114,25 @@ impl Audit {
             items[path] = report(self.discover(path, path));
         }
         if !served_map(&items["/sitemap.xml"]) {
+            let mut declared = Vec::new();
             for url in items["/robots.txt"]["sitemaps"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
             {
-                if let Ok(mut alt) = self.discover("/sitemap.xml", url)
-                    && served_map(&alt)
-                {
+                let mut alt = report(self.discover("/sitemap.xml", url));
+                declared.push(json!({"url":url,"result":alt}));
+                if served_map(&alt) {
                     alt["source"] = json!("robots.txt");
                     alt["originalStatus"] = items["/sitemap.xml"]["status"].clone();
+                    alt["original"] = items["/sitemap.xml"].take();
                     items["/sitemap.xml"] = alt;
                     break;
                 }
+            }
+            if !declared.is_empty() {
+                items["/sitemap.xml"]["declared"] = json!(declared);
             }
         }
         items
@@ -112,6 +164,8 @@ fn valid_map(xml: &str) -> bool {
 
 fn robots(base: &Url, text: &str, info: &mut Value) {
     let mut maps = Vec::new();
+    let mut agents = Vec::new();
+    let mut policies = Vec::new();
     let mut group = false;
     let mut ai = false;
     let mut wildcard = false;
@@ -126,11 +180,18 @@ fn robots(base: &Url, text: &str, info: &mut Value) {
         let value = value.trim();
         if key.trim().eq_ignore_ascii_case("user-agent") {
             if saw_rule {
+                agents.clear();
                 ai = false;
                 wildcard = false;
                 saw_rule = false;
             }
             group = !value.is_empty();
+            if group && agents.len() >= 32 {
+                info["policiesTruncated"] = json!(true);
+            }
+            if group && agents.len() < 32 {
+                agents.push(value.chars().take(128).collect::<String>());
+            }
             // RFC 9309 section 2.2.1: a crawler without a matching group
             // uses the wildcard group. Keep both sources visible in mixed files.
             wildcard |= value == "*";
@@ -173,12 +234,28 @@ fn robots(base: &Url, text: &str, info: &mut Value) {
                     }
                 }
             }
-            key @ ("content-signal" | "content-usage") if info["policy"].is_null() => {
-                info["policy"] = json!(value);
-                info["policySource"] = json!(key);
+            key @ ("content-signal" | "content-usage") => {
+                saw_rule = true;
+                if info["policy"].is_null() {
+                    info["policy"] = json!(value);
+                    info["policySource"] = json!(key);
+                }
+                if policies.len() < 32 {
+                    let rule = if key == "content-signal" {
+                        "Content-Signal"
+                    } else {
+                        "Content-Usage"
+                    };
+                    policies.push(json!({"rule":rule,"userAgents":agents,"value":value}));
+                } else {
+                    info["policiesTruncated"] = json!(true);
+                }
             }
             _ => {}
         }
+    }
+    if !policies.is_empty() {
+        info["policies"] = json!(policies);
     }
     info["rules"] = json!(rules);
     info["aiBotRules"] = json!(named_rules || wildcard_rules);
@@ -196,6 +273,80 @@ fn robots(base: &Url, text: &str, info: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn robots_sitemaps_and_policy_by_group() {
+        let mut info = json!({});
+        robots(
+            &Url::parse("https://example.org").unwrap(),
+            "\u{feff}# Content-Signal: ai-train=yes\n\
+             sitemap:https://example.org/a.xml # first\n\
+             User-Agent: *\n\
+             Allow: /\n\
+             \tcontent-signal :  search=yes, ai-input=yes, ai-train=no  \n\
+             User-agent: Googlebot\r\n\
+             USER-AGENT: bingbot\r\n\
+             Content-Usage: /blog/ train-ai=n # not for the blog\r\n\
+             Content-Signal:\n\
+             SITEMAP: /b.xml\n",
+            &mut info,
+        );
+        assert_eq!(
+            info["sitemaps"],
+            json!(["https://example.org/a.xml", "https://example.org/b.xml"])
+        );
+        assert_eq!(
+            info["policies"],
+            json!([
+                json!({"rule": "Content-Signal", "userAgents": ["*"], "value": "search=yes, ai-input=yes, ai-train=no"}),
+                json!({"rule": "Content-Usage", "userAgents": ["Googlebot", "bingbot"], "value": "/blog/ train-ai=n"}),
+            ])
+        );
+    }
+    #[test]
+    fn redirects_are_followed_on_the_same_origin_only() {
+        let base = Url::parse("https://example.org").unwrap();
+        let reply = |status, location: &str| {
+            let mut headers = HeaderMap::new();
+            if !location.is_empty() {
+                headers.insert("location", location.parse().unwrap());
+            }
+            Reply {
+                status,
+                version: Version::HTTP_11,
+                headers,
+                body: vec![],
+            }
+        };
+        let f = follow(&base, "/sitemap.xml", |url| {
+            Ok(match url.path() {
+                "/sitemap.xml" => reply(301, "/sitemap-index.xml#top"),
+                _ => reply(200, ""),
+            })
+        })
+        .unwrap();
+        assert_eq!(f.url.as_str(), "https://example.org/sitemap-index.xml");
+        assert_eq!(f.hops, std::slice::from_ref(&f.url));
+        assert!(f.stop.is_none() && f.reply.status == 200);
+        let mut calls = 0;
+        let f = follow(&base, "/llms.txt", |_| {
+            calls += 1;
+            Ok(reply(302, "https://other.example/llms.txt"))
+        })
+        .unwrap();
+        assert_eq!((calls, f.reply.status, f.hops.len()), (1, 302, 0));
+        assert!(f.stop.is_some());
+        let mut calls = 0;
+        let f = follow(&base, "/loop", |_| {
+            calls += 1;
+            Ok(reply(307, "/loop"))
+        })
+        .unwrap();
+        assert_eq!((calls, f.hops.len()), (6, 5));
+        assert_eq!(f.stop.as_deref(), Some("Too many redirects"));
+        let f = follow(&base, "/", |_| Ok(reply(308, ""))).unwrap();
+        assert_eq!(f.stop.as_deref(), Some("Redirect without location"));
+    }
+
     #[test]
     fn ai_rules_include_wildcard_fallback() {
         let base = Url::parse("https://example.org/").unwrap();

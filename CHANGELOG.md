@@ -6,7 +6,13 @@
 
 - Address #5 with an optional Level 5 content profile, server evidence, Apache previews and tested static hosting examples.
 
-- Fix #4 by following bounded same-origin discovery redirects, checking sitemap indexes and robots.txt sitemap hints, and reporting content policy sources.
+- Follow up to five same-origin redirects for `robots.txt`, the sitemap, `llms.txt` and the `.well-known` files, and list them in the JSON. A redirect to another host is still not followed.
+
+- Accept a sitemap that robots.txt declares with `Sitemap:` when `/sitemap.xml` is not there.
+
+- Read `Content-Signal` and `Content-Usage` rules in robots.txt. Level 5 accepts them as a content use policy, and `audit` says whether the policy came from a header or robots.txt.
+
+- Validate sitemap XML, including indexes, and report the results of same-origin fallback attempts.
 - Show Cloudflare and Nginx response hints. Add a source-only static preview companion that generates stack-specific changes and repeats the agent audit locally.
 
 - Add independent Rust audit categories for SEO, AEO and GEO with per-page JSON evidence and advisory findings.
