@@ -1,0 +1,8 @@
+{
+  "origin": "http://127.0.0.1:8765",
+  "question": "When does customer support close on weekdays? Give the time as HH:MM UTC.",
+  "paths": ["/plans.html", "/support.html"],
+  "answer": "17:00 UTC",
+  "source": "/support.html",
+  "evidence": "17:00 UTC on weekdays"
+}

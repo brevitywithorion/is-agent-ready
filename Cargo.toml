@@ -6,7 +6,7 @@ description = "Check whether a website is ready for AI agents, from the command 
 license = "MIT"
 repository = "https://github.com/erkamyaman/is-agent-ready"
 readme = "README.md"
-include = ["src/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE-MIT"]
+include = ["src/**", "examples/task/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE-MIT"]
 keywords = ["ai-agents", "mcp", "a2a", "webmcp", "cli"]
 categories = ["command-line-utilities"]
 

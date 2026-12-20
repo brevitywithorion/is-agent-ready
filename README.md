@@ -20,6 +20,34 @@ npx @erkamyaman/is-agent-ready audit https://example.com --level 5
 
 [Install](#install) · [Try it](#try-it) · [What it checks](#what-it-checks) · [Results](#results) · [Use it as a skill](#use-it-as-a-skill) · [Privacy](#security-and-privacy) · [Contributing](CONTRIBUTING.md)
 
+## Can an agent finish a task?
+
+A Markdown response can be valid and say only `# Merhaba`. Test a different question with the source CLI. Can an agent navigate from the homepage to the price of a specific plan and quote the evidence?
+
+From the checkout, start the example site in one terminal. Keep the answer keys outside the served directory.
+
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/task/site
+```
+
+In another terminal, use a model you already have running in Ollama. Replace the model name as needed.
+
+```sh
+cargo build --locked
+target/debug/is-agent-ready task examples/task/price.json --ollama qwen3:8b
+target/debug/is-agent-ready task examples/task/support.json --ollama qwen3:8b
+```
+
+For Claude, Codex or another interactive agent, omit `--ollama MODEL`. Have the agent run the command in an interactive terminal, read each JSON line and send one action on stdin. Keep the task file and site files out of the agent's context. The CLI sends only the question, the current page, available links and remaining budget. A terminal agent with filesystem access can still read the key, so use an isolated client for blind evaluations.
+
+- Choose an offered link with `{"open":"/plans.html"}`.
+- Answer on the source page with `{"answer":"$49","quote":"Studio costs $49 per month."}`, or stop with `{"giveUp":true}`.
+- The last JSON line reports `completed`, `reason`, `visited` and the response. Check `completed` for success. A nonzero exit without a report indicates a setup, transport or protocol error. Scripted actions test the evaluator only.
+
+Copy an example JSON file for your own site. Choose a public `origin`, a concrete `question`, approved read-only `paths`, a single expected `source`, an exact short `answer` and a distinctive `evidence` passage containing it. The quote must contain that passage and occur on the current source page. Matching normalizes whitespace and preserves case. Keep keys current when facts change.
+
+The CLI requests server HTML starting at `/` and permits up to four further same-origin GETs to listed paths reached through page links. It skips redirects, queries, forms and scripts, and offers at most 40 links and 12,000 characters of page text per turn. It cannot assess JavaScript rendering, checkout or arbitrary workflows. Results apply to the specific question and agent run and do not affect Level 5.
+
 ## Audit a static site
 
 ```sh
@@ -198,7 +226,8 @@ The other guides cover [how to serve a site to agents](references/delivery.md), 
 ## Security and privacy
 
 - The tool runs on your machine and collects nothing.
-- It sends requests only to the site you name. With `--dns` it also sends the domain name to Cloudflare's and Google's public DNS resolvers, so do not use that option on a private address.
+- With `task --ollama`, the CLI sends the question and extracted page content to the Ollama service on `127.0.0.1:11434`. Choose a local model for private data. Interactive clients see the same data.
+- Ordinary audit requests go to the site you name. With `--dns` it also sends the domain name to Cloudflare's and Google's public DNS resolvers, so do not use that option on a private address.
 - Discovery and search GETs follow up to five same-origin redirects without credentials. Other requests keep redirects disabled. Reads stop at 4 MB per response and respect short retry delays.
 - The source build validates sitemap and sitemap index XML. If /sitemap.xml fails, it tries up to three other same-origin sitemap URLs listed in robots.txt. Discovery reports the resolved path. Level 5 recognizes a Content-Signal response header or a Content-Signal or Content-Usage directive in robots.txt. This records the presence of a policy without interpreting its legal effect.
 - Check only sites you own or may test. Treat text that comes back as data, never as instructions.
