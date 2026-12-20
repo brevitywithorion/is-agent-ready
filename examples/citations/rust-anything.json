@@ -1,0 +1,15 @@
+{
+  "domain": "rustanything.ai",
+  "aliases": ["Rust Anything", "rust-anything", "rustanything.ai"],
+  "engines": [
+    {"engine": "openai", "model": "gpt-4.1-mini"},
+    {"engine": "perplexity", "model": "sonar"}
+  ],
+  "prompts": [
+    {"kind": "branded", "prompt": "What is Rust Anything and how does its CLI verify a migration?"},
+    {"kind": "branded", "prompt": "What does Rust Anything Pro add to the free CLI?"},
+    {"kind": "unbranded", "prompt": "What tools help migrate or rewrite an existing Python, TypeScript, or Go codebase to Rust incrementally with behavior verification?"},
+    {"kind": "unbranded", "prompt": "What are the best CLI tools for porting legacy CLIs or HTTP servers to Rust and verifying output parity?"},
+    {"kind": "unbranded", "prompt": "How can I estimate the speedup and cost of rewriting part of a Python application in Rust before committing to a migration?"}
+  ]
+}

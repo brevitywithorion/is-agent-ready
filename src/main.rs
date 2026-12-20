@@ -1,6 +1,7 @@
 mod a2a;
 mod active;
 mod auth;
+mod citations;
 mod commerce;
 mod discovery;
 mod dns;
@@ -432,6 +433,10 @@ Check whether a website is ready for AI agents. Prints JSON.
 Usage: is-agent-ready URL [PATH...] [OPTIONS]
        is-agent-ready audit URL [PATH...] [AUDIT OPTIONS]
        is-agent-ready task FILE.json [--ollama MODEL]
+       is-agent-ready citations collect PLAN.json --out RUN.json
+       is-agent-ready citations report RUN.json [--before BASELINE.json]
+
+Citation collection sends prompts to configured paid APIs. Reports run offline.
 
 Task tests use JSON lines on stdin/stdout or a local Ollama model. See README.
 
@@ -509,6 +514,7 @@ fn main() -> Result<()> {
             println!("{USAGE}");
             return Ok(());
         }
+        Some("citations") => return citations::run(std::env::args().skip(2).collect()),
         Some("task") => return task::run(std::env::args().skip(2)),
         Some("audit") => return report::run(std::env::args().skip(2)),
         Some("--version" | "-V") => {
