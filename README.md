@@ -92,6 +92,7 @@ missing  Agent sign-up
 | Does the public MCP server answer, and which tools does it list? | `--mcp` |
 | Do DNS records point agents to the right place, and do they match the site? | `--dns` |
 | Is the A2A agent card correct, and does it match the site's catalogs? | `audit --a2a` |
+| Which pages list offers or Polar links? Is UCP catalog search advertised over REST? | `audit --commerce` (source checkout) |
 | Does optional [Poppy discovery](https://personalagentprotocol.org/docs/1.0/spec) match the OAuth issuer? | `audit --poppy` (source checkout) |
 | Do `/auth.md` and the OAuth metadata agree with each other? | `audit --auth` |
 | What does Level 5 still need? | `audit --level 5` |
@@ -103,6 +104,8 @@ The tool never runs code from a site, and it only reads unless you ask for more.
 - `--research` calls a few fixed, read-only tools on [erkamyaman.dev](https://erkamyaman.dev/) and [rustanything.ai](https://rustanything.ai/), and refuses every other site.
 
 ### Check Poppy from source
+
+Run `cargo run --locked -- audit https://example.com/pro --commerce --json` to compare the homepage and pricing page. The checker reads JSON-LD offers and the public UCP profile. It recognizes hosted Polar link patterns without opening them. It cannot verify the merchant, live price, eligibility or payment. Missing commerce is optional and has no effect on Level 5.
 
 From this repository, run `cargo run --locked -- audit https://example.com --poppy`. This check is also part of the default and Level 5 audits in source. It checks discovery and same-origin issuer binding. It never signs in, follows redirects or contacts external issuers. Missing Poppy is optional. The 1.0.0 packages predate this check.
 

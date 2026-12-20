@@ -1,6 +1,6 @@
 ---
 name: is-agent-ready
-description: Audit, implement and verify agent-friendly websites. Use for Markdown negotiation, search for agents, llms.txt, public MCP and WebMCP tools, Poppy personal agent discovery, A2A agents and Agent Cards, agent sign-up with auth.md and OAuth, DNS-AID, Level 5, skill discovery, content freshness, daily or weekly refreshes, changes since the last run, and deployment checks. Use for agent-readiness assessments or site changes, not ordinary SEO or local coding-agent setup.
+description: Audit, implement and verify agent-friendly websites. Use for Markdown negotiation, search for agents, llms.txt, public MCP and WebMCP tools, commerce discovery, Polar and UCP, Poppy personal agent discovery, A2A agents and Agent Cards, agent sign-up with auth.md and OAuth, DNS-AID, Level 5, skill discovery, content freshness, daily or weekly refreshes, changes since the last run, and deployment checks. Use for agent-readiness assessments or site changes, not ordinary SEO or local coding-agent setup.
 ---
 
 # Is Agent Ready
@@ -10,6 +10,10 @@ Identify the target site, its publishing process and the questions real visitors
 ## Repeat visits
 
 For refreshes and recurring checks, follow the [refresh workflow](references/refresh.md) before the audit and record the verified facts afterwards. Keep separate local state for each origin.
+
+## Commerce
+
+From the source checkout, use `cargo run --locked -- audit https://example.com/pricing --commerce --json`. Compare each page’s offers, currency, billing duration and hosted link count with the live public catalog and authorized merchant records. Verify free, recurring, promotional and quote-only terms separately. Keep paid resources behind entitlement checks. Never open payment links or create a checkout during a discovery audit. Report UCP REST discovery separately from runtime tests and payment capabilities. Record changes during refreshes.
 
 ## Audit
 

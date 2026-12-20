@@ -10,6 +10,7 @@ struct Plan {
     a2a: bool,
     auth: bool,
     poppy: bool,
+    commerce: bool,
     dns: bool,
     level: bool,
     active: bool,
@@ -28,6 +29,7 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
         a2a: false,
         auth: false,
         poppy: false,
+        commerce: false,
         dns: false,
         level: false,
         active: false,
@@ -41,6 +43,7 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--a2a" => p.a2a = true,
+            "--commerce" => p.commerce = true,
             "--poppy" => p.poppy = true,
             "--auth" => p.auth = true,
             "--dns" => p.dns = true,
@@ -68,11 +71,11 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
         p.a2a = true;
         p.auth = true;
     }
-    if p.level || !(p.a2a || p.auth || p.poppy || p.dns) {
+    if p.level || !(p.a2a || p.auth || p.poppy || p.commerce || p.dns) {
         p.poppy = true;
         (p.pages, p.a2a, p.auth) = (true, true, true);
     }
-    p.pages |= p.paths.len() > 1;
+    p.pages |= !p.commerce && p.paths.len() > 1;
     Ok(p)
 }
 
@@ -117,6 +120,9 @@ fn audit(a: &Audit, p: &Plan) -> Value {
     }
     if p.auth {
         out["auth"] = report(a.auth());
+    }
+    if p.commerce {
+        out["commerce"] = report(a.commerce(&p.paths));
     }
     if p.poppy {
         out["poppy"] = report(a.poppy());
@@ -218,6 +224,7 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
     for (key, name) in [
         ("a2a", "A2A agent card"),
         ("auth", "Agent sign-up"),
+        ("commerce", "Commerce discovery (optional)"),
         ("poppy", "Poppy discovery (optional)"),
         ("dnsAid", "DNS discovery"),
     ] {
@@ -260,6 +267,32 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
     }
     if let Some(e) = out["active"]["error"].as_str() {
         add(Mark::Wrong, format!("Real calls: {e}"));
+    }
+    let commerce = &out["commerce"];
+    for page in commerce["pages"].as_array().into_iter().flatten() {
+        let path = page["path"].as_str().unwrap_or_default();
+        let offers = page["offers"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let polar = offers.iter().filter(|o| o["polar"] == true).count();
+        add(
+            if offers.is_empty() {
+                Mark::Missing
+            } else {
+                Mark::Fine
+            },
+            format!(
+                "{path} has {} structured offers, {polar} with Polar links",
+                offers.len()
+            ),
+        );
+    }
+    if let Some(search) = commerce["catalogSearchRest"].as_bool() {
+        add(
+            if search { Mark::Fine } else { Mark::Missing },
+            "UCP catalog search over REST (optional)".into(),
+        );
     }
     for step in out["active"]["steps"].as_array().into_iter().flatten() {
         let (name, saw) = (
@@ -320,6 +353,9 @@ mod tests {
         assert!(p.a2a && p.json && !p.auth && !p.pages);
         let p = ask("https://example.com --level 5 --dns").unwrap();
         assert!(p.level && p.pages && p.a2a && p.auth && p.poppy && p.dns);
+        let p = ask("https://example.com/pro --commerce").unwrap();
+        assert!(p.commerce && !p.pages && !p.active);
+        assert_eq!(p.paths, ["/", "/pro"]);
         let p = ask("https://example.com --poppy").unwrap();
         assert!(p.poppy && !p.pages && !p.auth && !p.a2a && !p.active);
     }

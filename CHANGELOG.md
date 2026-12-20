@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspect JSON-LD offers, hosted Polar links and UCP REST catalog discovery with `audit --commerce`.
+
 - Check Poppy manifests and same-origin OAuth issuer binding with `audit --poppy`.
 
 - Remember verified site facts between skill runs and report changes or incomplete refreshes.
