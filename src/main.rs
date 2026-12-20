@@ -8,6 +8,7 @@ mod poppy;
 mod report;
 mod search;
 mod spec;
+mod task;
 
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{
@@ -430,6 +431,9 @@ Check whether a website is ready for AI agents. Prints JSON.
 
 Usage: is-agent-ready URL [PATH...] [OPTIONS]
        is-agent-ready audit URL [PATH...] [AUDIT OPTIONS]
+       is-agent-ready task FILE.json [--ollama MODEL]
+
+Task tests use JSON lines on stdin/stdout or a local Ollama model. See README.
 
 Options:
   --mcp       List the tools of the site's public MCP server, without calling them
@@ -505,6 +509,7 @@ fn main() -> Result<()> {
             println!("{USAGE}");
             return Ok(());
         }
+        Some("task") => return task::run(std::env::args().skip(2)),
         Some("audit") => return report::run(std::env::args().skip(2)),
         Some("--version" | "-V") => {
             println!("is-agent-ready {}", env!("CARGO_PKG_VERSION"));

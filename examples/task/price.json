@@ -1,0 +1,8 @@
+{
+  "origin": "http://127.0.0.1:8765",
+  "question": "How much does the Studio plan cost per month? Answer with the dollar sign and amount only.",
+  "paths": ["/plans.html", "/support.html"],
+  "answer": "$49",
+  "source": "/plans.html",
+  "evidence": "Studio costs $49 per month."
+}
