@@ -1,6 +1,6 @@
 [package]
 name = "is-agent-ready"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "Check whether a website is ready for AI agents, from the command line"
 license = "MIT"

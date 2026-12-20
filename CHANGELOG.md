@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+- Install the Rust CLI from crates.io or run it through the @erkamyaman/is-agent-ready npm package.
+
+## 0.1.0
 
 - The README includes the author’s Van Gogh avatar and installation instructions for a public checkout.
 - First version: checks Markdown pages, guides, search, catalogs and published skills, with `--mcp` for the tool list and `--dns` for DNS discovery records.

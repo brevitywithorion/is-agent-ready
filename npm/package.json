@@ -1,6 +1,6 @@
 {
-  "name": "is-agent-ready",
-  "version": "0.1.0",
+  "name": "@erkamyaman/is-agent-ready",
+  "version": "1.0.0",
   "description": "Check what an AI agent finds on your website with a native Rust CLI.",
   "keywords": ["ai-agents", "agent-readiness", "mcp", "webmcp", "a2a", "dns-aid", "cli", "rust"],
   "license": "MIT",

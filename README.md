@@ -14,7 +14,19 @@ Is Agent Ready asks your site the questions an agent asks: is there Markdown, a 
 
 ## Install
 
-Install Git, stable Rust with Cargo, and a C compiler. Clone the repository to get both the CLI and the agent skill.
+Run the CLI with [npm](https://www.npmjs.com/package/@erkamyaman/is-agent-ready) using Node.js 18 or newer. The package bundles Rust binaries for macOS and glibc Linux on x64 and arm64, plus Windows x64.
+
+```sh
+npx @erkamyaman/is-agent-ready audit https://example.com --level 5
+```
+
+Or install from [crates.io](https://crates.io/crates/is-agent-ready) with stable Rust, Cargo and a C compiler.
+
+```sh
+cargo install --locked is-agent-ready
+```
+
+To get both the CLI source and the [agent skill](#use-it-as-a-skill), clone the repository.
 
 ```sh
 git clone https://github.com/erkamyaman/is-agent-ready.git
