@@ -482,4 +482,30 @@ mod tests {
             assert!(!valid_map(invalid));
         }
     }
+    #[test]
+    fn llms_txt_html_fallback_with_leading_comment_gets_warning() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = "<!-- build -->\n<!doctype html><html>Hi</html>";
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = [0u8; 1024];
+            let _ = stream.read(&mut req);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        });
+        let audit = Audit {
+            base: Url::parse(&format!("http://{addr}")).unwrap(),
+            client: reqwest::blocking::Client::new(),
+        };
+        let llms = audit.discover("/llms.txt", "/llms.txt").unwrap();
+        assert_eq!(llms["warning"], "HTML fallback");
+        server.join().unwrap();
+    }
 }

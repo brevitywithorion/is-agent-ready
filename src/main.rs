@@ -59,8 +59,14 @@ impl Reply {
     }
     fn html(&self) -> bool {
         let t = self.text();
-        let start = t
-            .trim_start()
+        let mut rest = t.trim_start_matches('\u{feff}').trim_start();
+        while let Some(after) = rest.strip_prefix("<!--") {
+            let Some(end) = after.find("-->") else {
+                break;
+            };
+            rest = after[end + 3..].trim_start();
+        }
+        let start = rest
             .chars()
             .take(10)
             .collect::<String>()
@@ -562,6 +568,51 @@ mod tests {
             headers,
             body: body.into(),
         }
+    }
+    #[test]
+    fn html_detection_skips_leading_comments() {
+        for body in [
+            "<!-- build -->\n<!doctype html><html>Hi</html>",
+            "<!-- a --><!-- b -->\n<HTML lang=\"en\">Hi</HTML>",
+            "\u{feff}  <!-- こんにちは -->\n<!DOCTYPE html><html>Hi</html>",
+        ] {
+            assert!(reply(200, "text/html", body).html(), "{body}");
+        }
+        for body in [
+            "<!-- build -->\n# auth.md\n",
+            "<!-- unclosed <!doctype html>",
+            "# llms.txt",
+        ] {
+            assert!(!reply(200, "text/plain", body).html(), "{body}");
+        }
+    }
+    #[test]
+    fn commented_html_fallback_counts_as_missing_for_auth_md_and_llms_txt() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = "<!-- build -->\n<!doctype html><html>Hi</html>";
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req = [0u8; 1024];
+                let _ = stream.read(&mut req);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        let audit = Audit {
+            base: Url::parse(&format!("http://{addr}")).unwrap(),
+            client: Client::new(),
+        };
+        let auth = audit.auth().unwrap();
+        assert_eq!(auth, json!({"found": false}));
+        server.join().unwrap();
     }
     #[test]
     fn only_a_document_that_claims_json_can_be_invalid() {
