@@ -91,12 +91,21 @@ The tool never runs code from a site, and it only reads unless you ask for more.
 
 Both of our sites went from **25** to **100** out of 100 and from Level 1 to **Level 5** on Cloudflare's scanner in December 2026. [Compare every round in Excel](docs/scan-comparison.xlsx).
 
-| [rustanything.ai](https://rustanything.ai/) | [erkamyaman.dev](https://erkamyaman.dev/) |
-| --- | --- |
-| [![rustanything.ai at 100 and Level 5 on the Cloudflare scanner](docs/level-5/rustanything.ai-after.jpg)](docs/level-5/rustanything.ai-after.jpg) | [![erkamyaman.dev at 100 and Level 5 on the Cloudflare scanner](docs/level-5/erkamyaman.dev-after.jpg)](docs/level-5/erkamyaman.dev-after.jpg) |
-| [Scan data](docs/level-5/rustanything.ai-after.json) · [Scan again](https://isitagentready.com/rustanything.ai) | [Scan data](docs/level-5/erkamyaman.dev-after.json) · [Scan again](https://isitagentready.com/erkamyaman.dev) |
+The **before** screenshots show the original saved responses replayed in Cloudflare’s scanner. The **after** screenshots show live scans with the A2A Agent Card check enabled. Click a screenshot to enlarge it.
 
-These are unedited screenshots of the live scanner page with the A2A check turned on. The page leaves that check out by default, so a site can show 100 there without an agent.
+### [rustanything.ai](https://rustanything.ai/)
+
+| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
+| --- | --- |
+| [![rustanything.ai before, Basic Web Presence](docs/first-round/rustanything.ai-before.png)](docs/first-round/rustanything.ai-before.png) | [![rustanything.ai after, Agent-Native](docs/level-5/rustanything.ai-after.jpg)](docs/level-5/rustanything.ai-after.jpg) |
+| [Original scan data](docs/first-round/rustanything.ai-before.json) | [Final scan data](docs/level-5/rustanything.ai-after.json) · [Scan again](https://isitagentready.com/rustanything.ai) |
+
+### [erkamyaman.dev](https://erkamyaman.dev/)
+
+| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
+| --- | --- |
+| [![erkamyaman.dev before, Basic Web Presence](docs/first-round/erkamyaman.dev-before.png)](docs/first-round/erkamyaman.dev-before.png) | [![erkamyaman.dev after, Agent-Native](docs/level-5/erkamyaman.dev-after.jpg)](docs/level-5/erkamyaman.dev-after.jpg) |
+| [Original scan data](docs/first-round/erkamyaman.dev-before.json) | [Final scan data](docs/level-5/erkamyaman.dev-after.json) · [Scan again](https://isitagentready.com/erkamyaman.dev) |
 
 Behind the score is an agent that works. Ask [Rust Anything's agent](https://rustanything.ai/auth.md) for a migration plan, or [Erkam's agent](https://erkamyaman.dev/auth.md) for a draft speaking inquiry, and save it without giving a name or an email address.
 
