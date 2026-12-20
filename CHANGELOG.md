@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check Poppy manifests and same-origin OAuth issuer binding with `audit --poppy`.
+
 - Remember verified site facts between skill runs and report changes or incomplete refreshes.
 
 ## 1.0.0

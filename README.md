@@ -8,17 +8,21 @@
 <a href="#license"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=111111" alt="MIT license"></a>
 </p>
 
-Is Agent Ready asks your site the questions an agent asks: is there Markdown, a guide, a search, a tool server, and a DNS record that points to them? It prints what it saw as JSON. With `audit` it also checks a site's agent and its sign-up, and tells you what is missing. It comes as a command line tool and as a skill for your coding agent. No account or telemetry.
+**1. Check your website** with Cloudflare’s [Is Your Site Agent-Ready?](https://isitagentready.com/) scanner to get a score.
+
+**2. Run Is Agent Ready** on the same URL to see what an agent finds and what needs fixing. Replace `https://example.com` with your site.
+
+```sh
+npx @erkamyaman/is-agent-ready audit https://example.com --level 5
+```
+
+**What the results mean.** This Rust CLI reports observations without assigning a score. A missing feature can be intentional. A small site may have no use for a tool server. This independent project has no affiliation with Cloudflare.
 
 [Install](#install) · [Try it](#try-it) · [What it checks](#what-it-checks) · [Results](#results) · [Use it as a skill](#use-it-as-a-skill) · [Privacy](#security-and-privacy) · [Contributing](CONTRIBUTING.md)
 
 ## Install
 
 Run the CLI with [npm](https://www.npmjs.com/package/@erkamyaman/is-agent-ready) using Node.js 18 or newer. The package bundles Rust binaries for macOS and glibc Linux on x64 and arm64, plus Windows x64.
-
-```sh
-npx @erkamyaman/is-agent-ready audit https://example.com --level 5
-```
 
 Or install from [crates.io](https://crates.io/crates/is-agent-ready) with stable Rust, Cargo and a C compiler.
 
@@ -77,8 +81,6 @@ missing  Agent sign-up
 
 `missing` is not a mistake, `wrong` is. Add `--a2a`, `--auth` or `--dns` to check one part, and `--json` for a script. The exit code is 1 when something is wrong, or when `--level 5` finds a gap.
 
-**What an answer means.** The tool reports what it saw. It gives no score, and a missing feature is not always a mistake: a small site may not need a tool server. For a score, use Cloudflare's [Is Your Site Agent-Ready?](https://isitagentready.com/) scanner. This project is not affiliated with Cloudflare.
-
 ## What it checks
 
 | Question | Checked by |
@@ -90,6 +92,7 @@ missing  Agent sign-up
 | Does the public MCP server answer, and which tools does it list? | `--mcp` |
 | Do DNS records point agents to the right place, and do they match the site? | `--dns` |
 | Is the A2A agent card correct, and does it match the site's catalogs? | `audit --a2a` |
+| Does optional [Poppy discovery](https://personalagentprotocol.org/docs/1.0/spec) match the OAuth issuer? | `audit --poppy` (source checkout) |
 | Do `/auth.md` and the OAuth metadata agree with each other? | `audit --auth` |
 | What does Level 5 still need? | `audit --level 5` |
 | Does the agent really work, and does it keep two callers apart? | `audit --active` |
@@ -98,6 +101,10 @@ The tool never runs code from a site, and it only reads unless you ask for more.
 
 - `--active` talks to the site's agent, signs up twice without personal data, saves a task, checks that the second sign-up cannot see it, and deletes both. It needs `--authorized HOST`, so you confirm that you own the site or may test it.
 - `--research` calls a few fixed, read-only tools on [erkamyaman.dev](https://erkamyaman.dev/) and [rustanything.ai](https://rustanything.ai/), and refuses every other site.
+
+### Check Poppy from source
+
+From this repository, run `cargo run --locked -- audit https://example.com --poppy`. This check is also part of the default and Level 5 audits in source. It checks discovery and same-origin issuer binding. It never signs in, follows redirects or contacts external issuers. Missing Poppy is optional. The 1.0.0 packages predate this check.
 
 ## Results
 

@@ -9,6 +9,7 @@ struct Plan {
     pages: bool,
     a2a: bool,
     auth: bool,
+    poppy: bool,
     dns: bool,
     level: bool,
     active: bool,
@@ -26,6 +27,7 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
         pages: false,
         a2a: false,
         auth: false,
+        poppy: false,
         dns: false,
         level: false,
         active: false,
@@ -39,6 +41,7 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--a2a" => p.a2a = true,
+            "--poppy" => p.poppy = true,
             "--auth" => p.auth = true,
             "--dns" => p.dns = true,
             "--json" => p.json = true,
@@ -65,7 +68,8 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
         p.a2a = true;
         p.auth = true;
     }
-    if p.level || !(p.a2a || p.auth || p.dns) {
+    if p.level || !(p.a2a || p.auth || p.poppy || p.dns) {
+        p.poppy = true;
         (p.pages, p.a2a, p.auth) = (true, true, true);
     }
     p.pages |= p.paths.len() > 1;
@@ -113,6 +117,9 @@ fn audit(a: &Audit, p: &Plan) -> Value {
     }
     if p.auth {
         out["auth"] = report(a.auth());
+    }
+    if p.poppy {
+        out["poppy"] = report(a.poppy());
     }
     if p.dns {
         out["dnsAid"] = report(a.dns());
@@ -211,6 +218,7 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
     for (key, name) in [
         ("a2a", "A2A agent card"),
         ("auth", "Agent sign-up"),
+        ("poppy", "Poppy discovery (optional)"),
         ("dnsAid", "DNS discovery"),
     ] {
         let part = &out[key];
@@ -304,14 +312,16 @@ mod tests {
     #[test]
     fn plain_audit_reads_everything_but_dns() {
         let p = ask("https://example.com").unwrap();
-        assert!(p.pages && p.a2a && p.auth && !p.dns && !p.active && !p.json);
+        assert!(p.pages && p.a2a && p.auth && p.poppy && !p.dns && !p.active && !p.json);
     }
     #[test]
     fn one_part_at_a_time() {
         let p = ask("https://example.com --a2a --json").unwrap();
         assert!(p.a2a && p.json && !p.auth && !p.pages);
         let p = ask("https://example.com --level 5 --dns").unwrap();
-        assert!(p.level && p.pages && p.a2a && p.auth && p.dns);
+        assert!(p.level && p.pages && p.a2a && p.auth && p.poppy && p.dns);
+        let p = ask("https://example.com --poppy").unwrap();
+        assert!(p.poppy && !p.pages && !p.auth && !p.a2a && !p.active);
     }
     #[test]
     fn real_calls_need_the_matching_host() {

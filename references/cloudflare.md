@@ -26,7 +26,7 @@ Everything fits the free plan. Creating a paid resource needs the owner's approv
 
 ## 3. Connect the site
 
-The site forwards the nine paths in `site_agent::PATHS` to the binding `AGENT`, answers 503 when the agent fails, and leaves every other path alone.
+The site forwards all paths in `site_agent::PATHS` to the binding `AGENT`, answers 503 when the agent fails, and leaves every other path alone.
 
 | Site | How the agent reads the site's pages and tools |
 | --- | --- |

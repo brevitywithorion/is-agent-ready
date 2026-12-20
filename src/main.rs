@@ -2,6 +2,7 @@ mod a2a;
 mod active;
 mod auth;
 mod dns;
+mod poppy;
 mod report;
 mod spec;
 
@@ -408,9 +409,10 @@ Options:
 
 An audit only reads, and prints a short list of what is fine, missing or wrong.
 It ends with exit code 1 when something is wrong, or when --level 5 finds a gap.
-With none of --a2a, --auth, --dns and --level it reads the pages, the agent card and the sign-up.
+With none of --a2a, --auth, --poppy, --dns and --level it reads pages, the agent card, Poppy and sign-up metadata.
 
 Audit options:
+  --poppy     Check optional Personal Agent Protocol discovery and issuer binding
   --level 5   Check everything we know Level 5 needs
   --a2a       Check the A2A agent card
   --auth      Check /auth.md and the OAuth metadata
