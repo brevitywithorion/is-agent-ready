@@ -160,9 +160,13 @@ fn audit(a: &Audit, p: &Plan) -> Value {
             level(&out)
         };
     }
-    let wrong = rows(&out).iter().any(|r| r.0 == Mark::Wrong);
-    out["ok"] = json!(!wrong && out["level"]["met"] != false);
+    out["ok"] = json!(passed(&out));
     out
+}
+
+/// Nothing is wrong, and a requested level is met.
+fn passed(out: &Value) -> bool {
+    !rows(out).iter().any(|r| r.0 == Mark::Wrong) && out["level"]["met"] != false
 }
 
 fn served(out: &Value, path: &str) -> bool {
@@ -423,7 +427,10 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
         if let Some(e) = part["error"].as_str() {
             add(Mark::Wrong, format!("{name}: {e}"));
         } else if part["found"] != true {
-            add(Mark::Missing, name.into());
+            match part["seen"].as_str() {
+                Some(seen) => add(Mark::Missing, format!("{name} ({seen})")),
+                None => add(Mark::Missing, name.into()),
+            }
         } else if part["ok"] == true {
             add(Mark::Fine, name.into());
         }
@@ -431,6 +438,13 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
             add(
                 Mark::Wrong,
                 format!("{name}: {}", issue.as_str().unwrap_or_default()),
+            );
+        }
+        // Notes say what was not checked. They are not mistakes and leave `ok` alone.
+        for note in part["notes"].as_array().into_iter().flatten() {
+            add(
+                Mark::Review,
+                format!("{name}: {}", note.as_str().unwrap_or_default()),
             );
         }
     }
@@ -476,8 +490,8 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
             ),
         );
     }
-    if let Some(status) = commerce["acpStatus"].as_u64() {
-        if status == 200 {
+    if commerce["acpStatus"].is_u64() {
+        if commerce["acp"].is_object() {
             add(
                 Mark::Fine,
                 format!("ACP advertised services {}", commerce["acp"]["services"]),
@@ -639,6 +653,29 @@ mod tests {
         let rows = rows(&out);
         assert_eq!(rows[0].0, Mark::Missing);
         assert_eq!(rows[1], (Mark::Wrong, "Agent sign-up: issuer".into()));
+    }
+    #[test]
+    fn notes_are_for_review_and_keep_ok() {
+        let note = "https://api.example.net/a2a is on another host and was not checked";
+        let out = json!({"a2a": {"found": true, "ok": true, "issues": [], "notes": [note]},
+            "dnsAid": {"found": true, "ok": true, "issues": [], "notes": ["_a2a._agents.example.com: compare this with --a2a, which reads the agent card"]},
+            "poppy": {"found": true, "ok": true, "issues": [], "notes": ["external issuer cannot be verified in a same-origin audit"]}});
+        let rows = rows(&out);
+        assert_eq!(rows[1], (Mark::Review, format!("A2A agent card: {note}")));
+        assert!(passed(&out));
+        assert_eq!(rows.iter().filter(|r| r.0 == Mark::Review).count(), 3);
+        assert!(words(&out).contains("review   A2A agent card: https://api.example.net"));
+    }
+    #[test]
+    fn plain_oauth_is_missing_sign_up() {
+        let out = json!({"auth": {"found": false, "seen": "OAuth metadata seen, no agent_auth or /auth.md"}});
+        assert_eq!(
+            rows(&out),
+            [(
+                Mark::Missing,
+                "Agent sign-up (OAuth metadata seen, no agent_auth or /auth.md)".into()
+            )]
+        );
     }
     #[test]
     fn markdown_without_a_link_is_not_called_different() {

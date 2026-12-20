@@ -79,15 +79,9 @@ impl Audit {
                 if !valid_map(&r.text()) {
                     info["warning"] = json!("Expected sitemap XML");
                 }
-            } else if path.ends_with(".json") || path.ends_with("api-catalog") {
-                let v: Value = serde_json::from_slice(&r.body)?;
-                info["fields"] = json!(
-                    v.as_object()
-                        .context("Expected JSON object")?
-                        .keys()
-                        .take(12)
-                        .collect::<Vec<_>>()
-                );
+            } else if (path.ends_with(".json") || path.ends_with("api-catalog"))
+                && let Some(v) = fields(r, &mut info)
+            {
                 let skill = &v["skills"][0];
                 if path.ends_with("agent-skills/index.json")
                     && let (Some(url), Some(digest)) =
@@ -104,6 +98,22 @@ impl Audit {
         }
         Ok(info)
     }
+}
+
+/// The first field names of a JSON discovery file. A body that is not JSON is a warning,
+/// so the file counts as missing. Only a body that claims JSON and is broken is an error.
+fn fields(r: &Reply, info: &mut Value) -> Option<Value> {
+    match r.document() {
+        Ok(Some(v)) if v.is_object() => {
+            let keys = v.as_object().into_iter().flat_map(|o| o.keys().take(12));
+            info["fields"] = json!(keys.collect::<Vec<_>>());
+            return Some(v);
+        }
+        Ok(Some(_)) => info["error"] = json!("Expected JSON object"),
+        Ok(None) => info["warning"] = json!("not JSON"),
+        Err(e) => info["error"] = json!(e.to_string()),
+    }
+    None
 }
 
 // Use the same discovery evidence in the short audit and the full JSON output.
@@ -402,6 +412,25 @@ mod tests {
                 "https://example.org/three"
             ])
         );
+    }
+    #[test]
+    fn a_body_that_is_not_json_is_missing() {
+        use crate::tests::reply;
+        for body in ["", "Not found"] {
+            let mut info = json!({"status": 200, "type": "text/plain"});
+            assert!(fields(&reply(200, "text/plain", body), &mut info).is_none());
+            assert_eq!(info["warning"], "not JSON");
+            assert!(info["error"].is_null() && info["status"] == 200);
+        }
+        let mut info = json!({});
+        fields(&reply(200, "application/json", "{\"skills\":"), &mut info);
+        assert!(info["error"].as_str().unwrap().starts_with("invalid JSON"));
+        let mut info = json!({});
+        fields(&reply(200, "application/json", "[]"), &mut info);
+        assert_eq!(info["error"], "Expected JSON object");
+        let mut info = json!({});
+        assert!(fields(&reply(200, "text/plain", "{\"name\":1}"), &mut info).is_some());
+        assert_eq!(info["fields"], json!(["name"]));
     }
     #[test]
     fn sitemap_structures() {

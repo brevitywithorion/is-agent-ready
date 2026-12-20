@@ -66,6 +66,22 @@ impl Reply {
             .to_ascii_lowercase();
         start.starts_with("<html") || start.starts_with("<!doctype")
     }
+    /// An optional JSON document. Any status but 200, an HTML page or a body that is not
+    /// JSON means it is not there. Only a 200 that claims JSON, by its type or its first
+    /// character, and does not parse is an error.
+    fn document(&self) -> Result<Option<Value>> {
+        if self.status != 200 || self.html() {
+            return Ok(None);
+        }
+        match serde_json::from_slice(&self.body) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if self.claims_json() => bail!("invalid JSON: {e}"),
+            Err(_) => Ok(None),
+        }
+    }
+    fn claims_json(&self) -> bool {
+        self.mime().contains("json") || self.text().trim_start().starts_with(['{', '['])
+    }
 }
 /// The tool's own machine, where a site is developed under its public name.
 fn is_local(base: &Url) -> bool {
@@ -284,18 +300,20 @@ impl Audit {
             .filter(|r| r.status == 200)
             .and_then(|r| serde_json::from_slice(&r.body).ok())
             .unwrap_or_default();
-        issues.extend(matches_site(
+        let (found, notes) = matches_site(
             &first,
             host,
             &served,
             has_catalog,
             card["transport"]["endpoint"].as_str(),
-        ));
+        );
+        issues.extend(found);
         Ok(json!({
             "found": !first.entries.is_empty(),
             "ok": !first.entries.is_empty() && issues.is_empty(),
             "entries": first.seen,
             "issues": issues,
+            "notes": notes,
             "resolvers": dns::RESOLVERS.map(|(name, _)| name),
             "resolversAgree": agree,
             "dnssecValidated": !first.entries.is_empty() && first.entries.iter().all(|e| e.signed),
@@ -340,8 +358,8 @@ fn matches_site(
     served: &Served,
     has_catalog: bool,
     endpoint: Option<&str>,
-) -> Vec<String> {
-    let mut out = Vec::new();
+) -> (Vec<String>, Vec<String>) {
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
     for e in &view.entries {
         let label = e.name.split('.').next().unwrap_or_default();
         for r in &e.service {
@@ -351,7 +369,7 @@ fn matches_site(
                 r.target.trim_end_matches('.')
             };
             if target != host {
-                out.push(format!(
+                notes.push(format!(
                     "{}: {target} is another host and was not checked",
                     e.name
                 ));
@@ -381,13 +399,13 @@ fn matches_site(
             }
         }
         if label == "_a2a" {
-            out.push(format!(
+            notes.push(format!(
                 "{}: compare this with --a2a, which reads the agent card",
                 e.name
             ));
         }
     }
-    out
+    (out, notes)
 }
 const USAGE: &str = "\
 Check whether a website is ready for AI agents. Prints JSON.
@@ -509,6 +527,44 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A reply as a site could send it, for checks that need no network.
+    pub fn reply(status: u16, mime: &str, body: &str) -> Reply {
+        let mut headers = HeaderMap::new();
+        if !mime.is_empty() {
+            headers.insert("content-type", mime.parse().unwrap());
+        }
+        Reply {
+            status,
+            version: Version::HTTP_11,
+            headers,
+            body: body.into(),
+        }
+    }
+    #[test]
+    fn only_a_document_that_claims_json_can_be_invalid() {
+        for (status, mime, body) in [
+            (200, "text/html", "<!doctype html><div id=app></div>"),
+            (200, "text/html", "<div id=app></div>"),
+            (200, "text/plain", ""),
+            (200, "text/plain", "Not found"),
+            (
+                403,
+                "application/xml",
+                "<Error><Code>AccessDenied</Code></Error>",
+            ),
+            (308, "text/plain", "Redirecting..."),
+            (404, "application/json", "{\"error\":\"not found\"}"),
+            (500, "application/json", "{"),
+        ] {
+            let found = reply(status, mime, body).document();
+            assert!(matches!(found, Ok(None)), "{status} {mime} {body}");
+        }
+        for (mime, body) in [("application/json", ""), ("text/plain", "{\"a\":")] {
+            assert!(reply(200, mime, body).document().is_err(), "{mime} {body}");
+        }
+        let doc = reply(200, "text/plain", "{\"a\":1}").document().unwrap();
+        assert_eq!(doc, Some(json!({"a": 1})));
+    }
     #[test]
     fn scope() {
         let base = Url::parse("https://example.org").unwrap();
@@ -569,6 +625,7 @@ mod tests {
                 catalog,
                 card,
             )
+            .0
         };
         let card = Some("https://example.com/mcp");
         assert!(check("path=/mcp", true, true, card).is_empty());
@@ -576,6 +633,27 @@ mod tests {
         assert_eq!(check("path=/mcp", true, false, card).len(), 1);
         assert_eq!(check("path=/old", true, true, card).len(), 1);
         assert_eq!(check("path=/mcp", true, true, None).len(), 1);
+    }
+    #[test]
+    fn unchecked_records_are_notes() {
+        use dns::tests::{Zone, service};
+        let zone = Zone::default()
+            .svcb("_a2a._agents.example.com", service("example.com.", &["h2"]))
+            .svcb(
+                "_mcp._agents.example.com",
+                service("mcp.example.net.", &["h2"]),
+            );
+        let view = look(&zone, "example.com").unwrap();
+        let served = Served {
+            h2: true,
+            h3: false,
+        };
+        let card = Some("https://example.com/mcp");
+        let (issues, notes) = matches_site(&view, "example.com", &served, true, card);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("mcp.example.net is another host"));
+        assert!(notes[1].contains("compare this with --a2a"));
     }
     #[test]
     fn arguments() {

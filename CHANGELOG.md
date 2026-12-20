@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- An optional document that answers with another status than 200, an HTML page or a body that is not JSON is now reported as missing, not wrong. This covers Poppy, the agent card, UCP and ACP discovery and the `.json` discovery files, so single-page apps, S3 and redirecting hosts no longer fail the audit. Only a 200 that claims to be JSON and does not parse is wrong.
+
+- Notes about what was not checked, such as a host other than the site or an `_a2a` record to compare with `--a2a`, are in a separate `notes` list. `audit` prints them as `review`, and they do not change the exit code.
+
+- Agent sign-up counts as found only with `/auth.md` or `agent_auth`. Plain OAuth metadata without either is reported as seen and missing, not wrong.
+
+- A broken JSON-LD block or a page that is not HTML no longer hides the rest of `audit --commerce`.
+
 - Count wildcard robots rules for AI crawlers and distinguish wildcard, explicit and mixed groups in content audits.
 
 - Address #5 with an optional Level 5 content profile, server evidence, Apache previews and tested static hosting examples.
