@@ -55,7 +55,7 @@ Read [delivery and tools](references/delivery.md) for the publishing model, cont
 1. Run `audit URL --level 5 --dns` and save a scan with every check on. This is the baseline. Done when both are stored with their times.
 2. Close every gap outside the agent first, with [delivery and tools](references/delivery.md).
 3. Read [an agent and sign-up](references/agent.md). Name one real task that needs saving. Without one, stop here and report the level honestly.
-4. Build it. On Cloudflare, follow [build the agent on Cloudflare](references/cloudflare.md), which reuses a tested Rust library and lists the mistakes to avoid.
+4. Build it. On Cloudflare, follow [build the agent on Cloudflare](references/cloudflare.md), which reuses a tested Rust library and lists the mistakes to avoid. For a static site on nginx or Apache, serve Markdown with [serve a static site to agents](references/static-hosting.md); it does not give the site an agent.
 5. Test it as the guide says. Ask for a security review by someone who did not write the code, and fix what is confirmed, with a test for each.
 6. Update the privacy page, and publish when the user has approved it: the agent first, then the site.
 7. Run `audit URL --level 5 --dns --active --authorized HOST` on the live site, then the scanner and the screenshots from [release checks](references/release.md).
