@@ -9,14 +9,7 @@ pub const JWT_BEARER: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 impl Audit {
     /// /auth.md and the OAuth metadata next to it, held against each other. Only reads.
     pub fn auth(&self) -> Result<Value> {
-        let read = |path| -> Result<Option<Value>> {
-            let r = self.read(path, "*/*", None)?;
-            Ok(if r.status == 200 && !r.html() {
-                serde_json::from_slice(&r.body).ok()
-            } else {
-                None
-            })
-        };
+        let read = |path| -> Result<Option<Value>> { self.read(path, "*/*", None)?.document() };
         let (server, resource) = (read(SERVER)?, read(RESOURCE)?);
         let guide = self.read("/auth.md", "*/*", None)?;
         let guide = (guide.status == 200 && !guide.html()).then(|| guide.text().into_owned());

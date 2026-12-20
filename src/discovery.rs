@@ -103,9 +103,14 @@ impl Audit {
                     && let url = self.skill_url(url)?
                     && url.path().starts_with("/.well-known/agent-skills/")
                 {
-                    let file = self.read(url.as_str(), "*/*", None)?;
-                    info["firstDigestMatches"] =
-                        json!(file.status == 200 && digest == fingerprint(&file.body));
+                    let file = follow(&self.base, url.as_str(), |next| {
+                        self.read(next.as_str(), "*/*", None)
+                    })?;
+                    info["firstDigestMatches"] = json!(
+                        file.stop.is_none()
+                            && file.reply.status == 200
+                            && digest == fingerprint(&file.reply.body)
+                    );
                 }
             }
         }

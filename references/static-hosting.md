@@ -62,11 +62,19 @@ server {
 
     # Compare explicit quality weights in thousandths. HTML wins ties.
     set $agent_pad 000;
-    set $agent_html 0000;
+    set $agent_all 0000;
+    if ($http_accept ~* "(?:^|,)\s*[*]/[*]\s*(?=;|,|$)") { set $agent_all 1000; }
+    if ($http_accept ~* "(?:^|,)\s*[*]/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_all 0$1$agent_pad; }
+    if ($agent_all ~* "^([0-9]{4})") { set $agent_all $1; }
+    set $agent_text $agent_all;
+    if ($http_accept ~* "(?:^|,)\s*text/[*]\s*(?=;|,|$)") { set $agent_text 1000; }
+    if ($http_accept ~* "(?:^|,)\s*text/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_text 0$1$agent_pad; }
+    if ($agent_text ~* "^([0-9]{4})") { set $agent_text $1; }
+    set $agent_html $agent_text;
     if ($http_accept ~* "(?:^|,)\s*text/html\s*(?=;|,|$)") { set $agent_html 1000; }
     if ($http_accept ~* "(?:^|,)\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_html 0$1$agent_pad; }
     if ($agent_html ~* "^([0-9]{4})") { set $agent_html $1; }
-    set $agent_markdown 0000;
+    set $agent_markdown $agent_text;
     if ($http_accept ~* "(?:^|,)\s*text/markdown\s*(?=;|,|$)") { set $agent_markdown 1000; }
     if ($http_accept ~* "(?:^|,)\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_markdown 0$1$agent_pad; }
     if ($agent_markdown ~* "^([0-9]{4})") { set $agent_markdown $1; }
@@ -83,7 +91,7 @@ server {
 How it works:
 
 - `types` stays outside `server`, where it adds `md` to `mime.types`.
-- The server compares explicit Markdown and HTML weights in thousandths. The final pattern compares the first differing digit. HTML wins ties and is the default for wildcard-only requests. A Markdown weight of zero excludes it, even after other media parameters.
+- The server compares Markdown and HTML weights (specific ranges override `text/*`, then `*/*`) in thousandths. The final pattern compares the first differing digit. HTML wins ties and is the default for wildcard-only requests. A Markdown weight of zero excludes it, even after other media parameters.
 - `try_files` serves the Markdown file for `/`, `/about/` and `/about/index.html`. For any other request it behaves as before, so `/about` still redirects to `/about/` and a missing path is still 404.
 - A header whose value is empty is not sent. `Link` is sent on HTML and Markdown responses, `Content-Signal` only on `.md` responses.
 - `add_header` in a `location` replaces every `add_header` of the `server` level. If you add headers inside a `location`, repeat the three lines there.
@@ -98,14 +106,28 @@ AddCharset UTF-8 .md
 
 RewriteEngine On
 
-RewriteRule ^ - [E=agent_html:0000]
+RewriteRule ^ - [E=agent_all:0000]
+RewriteCond %{HTTP:Accept} "(?:^|,)\s*[*]/[*]\s*(?=;|,|$)" [NC]
+RewriteRule ^ - [E=agent_all:1000]
+RewriteCond %{HTTP:Accept} "(?:^|,)\s*[*]/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteRule ^ - [E=agent_all:0%1000]
+RewriteCond %{ENV:agent_all} "^([0-9]{4})" [NC]
+RewriteRule ^ - [E=agent_all:%1]
+RewriteRule ^ - [E=agent_text:%{ENV:agent_all}]
+RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/[*]\s*(?=;|,|$)" [NC]
+RewriteRule ^ - [E=agent_text:1000]
+RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteRule ^ - [E=agent_text:0%1000]
+RewriteCond %{ENV:agent_text} "^([0-9]{4})" [NC]
+RewriteRule ^ - [E=agent_text:%1]
+RewriteRule ^ - [E=agent_html:%{ENV:agent_text}]
 RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/html\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_html:1000]
 RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
 RewriteRule ^ - [E=agent_html:0%1000]
 RewriteCond %{ENV:agent_html} "^([0-9]{4})" [NC]
 RewriteRule ^ - [E=agent_html:%1]
-RewriteRule ^ - [E=agent_markdown:0000]
+RewriteRule ^ - [E=agent_markdown:%{ENV:agent_text}]
 RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/markdown\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_markdown:1000]
 RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
@@ -137,7 +159,7 @@ Header always merge Vary Accept
 
 How it works:
 
-- Apache compares the same weights as nginx. Only an explicit Markdown preference wins.
+- Apache compares the same weights as nginx. HTML wins ties.
 - The first rule covers `/` and `/about/`. The second covers `/about/index.html`. Both need the `.md` file to exist. Otherwise Apache serves the HTML. `/about` still redirects to `/about/` and a missing path is still 404.
 - `SetEnvIf` builds the `Link` target from the URL, so one rule fits every page.
 - The patterns are written for `.htaccess` and `<Directory>`. They were not tested directly in a `<VirtualHost>`, where rewrite rules work differently.
@@ -168,7 +190,7 @@ Then run the scanner from a source checkout. The content profile evaluates the h
 cargo run --locked -- audit https://example.com /about/ --level 5 --profile content
 ```
 
-`/about/` should report `is available as Markdown`. Add `--json` to inspect `types`, `varies`, `htmlRestored`, `alternateMatches` and `policy` for each requested page.
+`/about/` should report `is available as Markdown`. Add `--json` to inspect `types`, `varies`, `htmlVaries`, `htmlRestored`, `alternateMatches` and `policy` for each requested page.
 
 ## What this does not cover
 

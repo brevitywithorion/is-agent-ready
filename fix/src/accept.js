@@ -7,7 +7,8 @@ export function prefersMarkdown(accept) {
     const weight = q ? Number(q.split("=")[1]) : 1;
     weights.set(type, weight >= 0 && weight <= 1 ? weight : 0);
   }
-  return (weights.get("text/markdown") || 0) > (weights.get("text/html") || 0);
+  const fallback = weights.get("text/*") ?? weights.get("*/*") ?? 0;
+  return (weights.get("text/markdown") ?? fallback) > (weights.get("text/html") ?? fallback);
 }
 
 // Normalize q values to four digits (0000 through 1000). Compare the
@@ -32,10 +33,15 @@ export function negotiation(stack) {
   }
   const accept = nginx ? "$http_accept" : "%{HTTP:Accept}";
   if (nginx) assign("agent_pad", "000");
-  for (const type of ["html", "markdown"]) {
-    const key = "agent_" + type;
-    const start = "(?:^|,)\\s*text/" + type + "\\s*(?=;|,|$)";
-    assign(key, "0000");
+  for (const [name, range, fallback] of [
+    ["all", "[*]/[*]", "0000"],
+    ["text", "text/[*]", variable("agent_all")],
+    ["html", "text/html", variable("agent_text")],
+    ["markdown", "text/markdown", variable("agent_text")],
+  ]) {
+    const key = "agent_" + name;
+    const start = "(?:^|,)\\s*" + range + "\\s*(?=;|,|$)";
+    assign(key, fallback);
     assign(key, "1000", accept, start);
     assign(key, nginx ? "0$1$agent_pad" : "0%1000", accept,
       start + "[^,]*;\\s*q\\s*=\\s*0(?:\\.([0-9]{0,3}))?\\s*(?:;|,|$)");

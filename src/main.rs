@@ -79,6 +79,14 @@ impl Reply {
             Err(_) => Ok(None),
         }
     }
+    fn varies_by_accept(&self) -> bool {
+        self.headers
+            .get_all("vary")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .any(|s| s.trim().eq_ignore_ascii_case("accept"))
+    }
     fn json_type(&self) -> bool {
         let mime = self
             .mime()
@@ -185,7 +193,7 @@ impl Audit {
         let again = self.read(path, "text/html,text/markdown;q=0", None)?;
         let pat =
             regex::Regex::new(r#"(?i)<([^>]+)>;\s*rel="?alternate"?;\s*type="?text/markdown"#)?;
-        let mut info = json!({"status":[h.status,m.status,again.status],"types":[h.mime(),m.mime(),again.mime()],"htmlRestored":again.mime().starts_with("text/html"),"markdown":m.status==200 && m.mime().starts_with("text/markdown") && !m.html(),"varies":m.header("vary").split(',').any(|s|s.trim().eq_ignore_ascii_case("accept")),"alternateMatches":false,"searchAdvertised":h.text().contains("agent:endpoint"),"webmcpHint":regex::Regex::new("(?i)webmcp|modelContext")?.is_match(&h.text())});
+        let mut info = json!({"status":[h.status,m.status,again.status],"types":[h.mime(),m.mime(),again.mime()],"htmlRestored":again.mime().starts_with("text/html"),"markdown":m.status==200 && m.mime().starts_with("text/markdown") && !m.html(),"varies":m.varies_by_accept(),"htmlVaries":h.varies_by_accept() && again.varies_by_accept(),"alternateMatches":false,"searchAdvertised":h.text().contains("agent:endpoint"),"webmcpHint":regex::Regex::new("(?i)webmcp|modelContext")?.is_match(&h.text())});
         let server = h.header("server").to_ascii_lowercase();
         let mut detected = Vec::new();
         if h.headers.contains_key("cf-ray") || server.contains("cloudflare") {

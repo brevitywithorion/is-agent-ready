@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -198,6 +199,11 @@ for (const stack of ["nginx", "apache", "cloudflare"]) {
     await preview(dir, stack, true, origin, async (url) => {
       for (const [accept, type] of [
         ["text/html,text/markdown", "html"],
+        ["text/*;q=0.9,text/markdown;q=0.8", "html"],
+        ["*/*;q=0.3,text/markdown;q=0.8", "markdown"],
+        ["*/*,text/*;q=0.2,text/markdown;q=0.3", "markdown"],
+        ["text/*,text/markdown;q=0", "html"],
+        ["text/*", "html"],
         ["text/markdown; charset=utf-8; q=0", "html"],
         ["text/markdown;q=0.5,text/html;q=0.9", "html"],
         ["text/markdown;q=0.5,text/html;q=0.50", "html"],
@@ -233,4 +239,34 @@ test("public skill URLs stay local and audit errors fail the preview", async (t)
     assert.equal(report.discovery["/.well-known/agent-skills/index.json"].firstDigestMatches, true);
   assert.equal(after.level.met, true);
   assert.equal(after.hasErrors, true);
+});
+
+test("verify redirected skills and retain malformed OAuth errors", async (t) => {
+  const content = "Read the public site.";
+  const digest = "sha256:" + createHash("sha256").update(content).digest("hex");
+  const url = "/.well-known/agent-skills/sample/SKILL.md";
+  const base = await site(t, (req, res) => {
+    switch (req.url) {
+      case "/":
+        res.setHeader("Content-Type", "text/html");
+        return res.end("<html>Home</html>");
+      case "/.well-known/agent-skills/index.json":
+        return res.end(JSON.stringify({ skills: [{ url, digest }] }));
+      case url:
+        res.writeHead(302, { Location: "read.md" });
+        return res.end();
+      case "/.well-known/agent-skills/sample/read.md":
+        return res.end(content);
+      case "/.well-known/oauth-authorization-server":
+        res.setHeader("Content-Type", "application/json");
+        return res.end("{");
+      default:
+        res.writeHead(404);
+        res.end();
+    }
+  });
+  const report = await audit(base);
+  assert.equal(report.discovery["/.well-known/agent-skills/index.json"].firstDigestMatches, true);
+  assert.match(report.auth.error, /invalid JSON/);
+  assert.equal(report.hasErrors, true);
 });

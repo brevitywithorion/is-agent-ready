@@ -39,7 +39,7 @@ function facts(report) {
   const valid = (p) => files[p].status === 200 && !files[p].warning && !files[p].error;
   return {
     "HTML fallback": page.htmlRestored,
-    "Markdown negotiation": page.markdown && page.varies && page.alternateMatches,
+    "Markdown negotiation": page.markdown && page.varies && page.htmlVaries && page.alternateMatches,
     "Discovery Link header": page.discoveryLink,
     "AI bot rules": files["/robots.txt"].aiBotRules === true,
     "Robots rules": valid("/robots.txt") && files["/robots.txt"].rules === true,

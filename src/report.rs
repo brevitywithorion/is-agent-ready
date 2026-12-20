@@ -197,6 +197,7 @@ fn content_level(out: &Value) -> Value {
                 && page["status"][2] == 200
                 && page["markdown"] == true
                 && page["varies"] == true
+                && page["htmlVaries"] == true
                 && page["htmlRestored"] == true,
         ),
         ("AI bot rules", robots["aiBotRules"] == true),
@@ -593,7 +594,7 @@ mod tests {
     #[test]
     fn static_content_can_pass_without_a_backend() {
         let mut data = json!({"base":"https://example.org",
-            "pages":[{"status":[200,200,200],"types":["text/html; charset=utf-8"],"markdown":true,"varies":true,"htmlRestored":true,"discoveryLink":true}],
+            "pages":[{"status":[200,200,200],"types":["text/html; charset=utf-8"],"markdown":true,"varies":true,"htmlVaries":true,"htmlRestored":true,"discoveryLink":true}],
             "discovery":{"/robots.txt":{"rules":true,"aiBotRules":true,"policy":"ai-train=no","status":200},"/sitemap.xml":{"status":200}},
             "auth":{"found":false},"a2a":{"found":false}
         });
@@ -606,7 +607,13 @@ mod tests {
         data["pages"][0]["types"][0] = json!("text/markdown");
         assert_eq!(content_level(&data)["met"], false);
         data["pages"][0]["types"][0] = json!("text/html");
-        for field in ["discoveryLink", "varies", "htmlRestored", "markdown"] {
+        for field in [
+            "discoveryLink",
+            "varies",
+            "htmlVaries",
+            "htmlRestored",
+            "markdown",
+        ] {
             data["pages"][0][field] = json!(false);
             assert_eq!(content_level(&data)["met"], false);
             data["pages"][0][field] = json!(true);
