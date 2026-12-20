@@ -1,4 +1,4 @@
-use crate::{Audit, DISCOVERY, open, report, resolve};
+use crate::{Audit, open, report, resolve, served};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::Url;
 use serde_json::{Value, json};
@@ -120,10 +120,7 @@ fn audit(a: &Audit, p: &Plan) -> Value {
                 page
             })
             .collect();
-        out["discovery"] = json!({});
-        for path in DISCOVERY {
-            out["discovery"][path] = report(a.discover(path));
-        }
+        out["discovery"] = a.discovery();
     }
     if p.a2a {
         out["a2a"] = report(a.a2a());
@@ -154,17 +151,17 @@ fn audit(a: &Audit, p: &Plan) -> Value {
 /// Our own reading of what Level 5 needs. Cloudflare's scanner decides its own level.
 fn level(out: &Value) -> Value {
     let page = &out["pages"][0];
-    let served = |path: &str| {
-        let d = &out["discovery"][path];
-        d["status"] == 200 && d["warning"].is_null() && d["error"].is_null()
-    };
+    let served = |path: &str| served(&out["discovery"][path]);
     let needs = [
         ("Pages as Markdown", page["markdown"] == true),
         (
             "robots.txt and a sitemap",
-            served("/robots.txt") && served("/sitemap.xml"),
+            served("/robots.txt") && sitemap(out).is_some(),
         ),
-        ("Content use policy", page["policy"].is_string()),
+        (
+            "Content use policy",
+            page["policy"].is_string() || !robots_policy(out).is_empty(),
+        ),
         (
             "Catalogs for agents",
             served("/.well-known/api-catalog") && served("/.well-known/ai-catalog.json"),
@@ -186,6 +183,23 @@ fn level(out: &Value) -> Value {
         "basis": "our own reading of the requirements, not a score from Cloudflare's scanner",
         "needs": needs.iter().map(|(name, ok)| json!({"name": name, "ok": ok})).collect::<Vec<_>>(),
     })
+}
+
+/// The sitemap that was read: /sitemap.xml, or one declared in robots.txt.
+fn sitemap(out: &Value) -> Option<&Value> {
+    let d = &out["discovery"]["/sitemap.xml"];
+    if served(d) {
+        return Some(d);
+    }
+    d["declared"].as_array()?.iter().find(|s| served(s))
+}
+
+/// The `Content-Signal` and `Content-Usage` rules in robots.txt.
+fn robots_policy(out: &Value) -> &[Value] {
+    out["discovery"]["/robots.txt"]["policy"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -274,9 +288,76 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
                 format!("{path}: the first skill does not match its fingerprint"),
             );
         } else if d["status"] == 200 && d["warning"].is_null() {
-            add(Mark::Fine, path.clone());
+            match d["redirects"].as_array().and_then(|r| r.last()) {
+                Some(to) => add(
+                    Mark::Fine,
+                    format!("{path} redirects to {}", to.as_str().unwrap_or_default()),
+                ),
+                None => add(Mark::Fine, path.clone()),
+            }
+        } else if path == "/sitemap.xml"
+            && let Some(found) = sitemap(out)
+        {
+            add(
+                Mark::Fine,
+                format!(
+                    "Sitemap {}, declared in robots.txt",
+                    found["url"].as_str().unwrap_or_default()
+                ),
+            );
+        } else if let Some(to) = d["location"].as_str() {
+            add(
+                Mark::Missing,
+                format!("{path} redirects to {to}, not followed"),
+            );
         } else {
             add(Mark::Missing, path.clone());
+        }
+    }
+    if out["discovery"].is_object() {
+        let headers = out["pages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| Some((p["path"].as_str()?, p["policy"].as_str()?)))
+            .collect::<Vec<_>>();
+        for (path, policy) in &headers {
+            add(
+                Mark::Fine,
+                format!("Content use policy in the Content-Signal header of {path}: {policy}"),
+            );
+        }
+        let rules = robots_policy(out);
+        if let Some(first) = rules.first() {
+            let agents = first["userAgents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
+            let group = if agents.is_empty() {
+                "outside a group".to_owned()
+            } else {
+                format!("for {}", agents.join(", "))
+            };
+            let more = match rules.len() {
+                1 => String::new(),
+                n => format!(", and {} more", n - 1),
+            };
+            add(
+                Mark::Fine,
+                format!(
+                    "Content use policy in robots.txt {group}: {}: {}{more}",
+                    first["rule"].as_str().unwrap_or_default(),
+                    first["value"].as_str().unwrap_or_default()
+                ),
+            );
+        }
+        if headers.is_empty() && rules.is_empty() {
+            add(
+                Mark::Missing,
+                "Content use policy, in a Content-Signal header or robots.txt".into(),
+            );
         }
     }
     for (key, name) in [
@@ -482,6 +563,74 @@ mod tests {
                 json!({"alternate": "/a.md", "alternateMatches": true})
             )),
             [Mark::Fine]
+        );
+    }
+    fn need(out: &Value, name: &str) -> bool {
+        level(out)["needs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["name"] == name && n["ok"] == true)
+    }
+    #[test]
+    fn sitemap_behind_a_redirect_or_in_robots_txt_is_found() {
+        let robots = json!({"status": 200, "sitemaps": ["https://example.org/sitemap-index.xml"]});
+        let redirected = json!({"pages": [{}], "discovery": {
+            "/robots.txt": robots,
+            "/sitemap.xml": {"status": 200, "redirects": ["https://example.org/sitemap-index.xml"]},
+        }});
+        assert!(need(&redirected, "robots.txt and a sitemap"));
+        assert!(rows(&redirected).contains(&(
+            Mark::Fine,
+            "/sitemap.xml redirects to https://example.org/sitemap-index.xml".into()
+        )));
+        let declared = json!({"pages": [{}], "discovery": {
+            "/robots.txt": robots,
+            "/sitemap.xml": {"status": 404, "declared": [
+                {"url": "https://cdn.example/sitemap.xml", "declaredIn": "robots.txt", "skipped": "on another host, not called"},
+                {"url": "https://example.org/sitemap-index.xml", "declaredIn": "robots.txt", "status": 200},
+            ]},
+        }});
+        assert!(need(&declared, "robots.txt and a sitemap"));
+        assert!(rows(&declared).contains(&(
+            Mark::Fine,
+            "Sitemap https://example.org/sitemap-index.xml, declared in robots.txt".into()
+        )));
+        let elsewhere = json!({"pages": [{}], "discovery": {
+            "/robots.txt": robots,
+            "/sitemap.xml": {"status": 301, "location": "https://cdn.example/sitemap.xml", "notFollowed": "Expected same-origin HTTP(S) without credentials"},
+        }});
+        assert!(!need(&elsewhere, "robots.txt and a sitemap"));
+        assert!(rows(&elsewhere).contains(&(
+            Mark::Missing,
+            "/sitemap.xml redirects to https://cdn.example/sitemap.xml, not followed".into()
+        )));
+    }
+    #[test]
+    fn content_policy_in_robots_txt_is_found() {
+        let out = json!({"pages": [{"path": "/"}], "discovery": {"/robots.txt": {"status": 200, "policy": [
+            {"rule": "Content-Signal", "userAgents": ["*"], "value": "search=yes, ai-train=no"},
+        ]}}});
+        assert!(need(&out, "Content use policy"));
+        assert!(
+            rows(&out).contains(&(
+                Mark::Fine,
+                "Content use policy in robots.txt for *: Content-Signal: search=yes, ai-train=no"
+                    .into()
+            ))
+        );
+        let header = json!({"pages": [{"path": "/", "policy": "ai-train=no"}], "discovery": {}});
+        assert!(need(&header, "Content use policy"));
+        assert!(rows(&header).contains(&(
+            Mark::Fine,
+            "Content use policy in the Content-Signal header of /: ai-train=no".into()
+        )));
+        let none = json!({"pages": [{"path": "/"}], "discovery": {}});
+        assert!(!need(&none, "Content use policy"));
+        assert!(
+            rows(&none)
+                .iter()
+                .any(|r| r.0 == Mark::Missing && r.1.starts_with("Content use policy"))
         );
     }
     #[test]

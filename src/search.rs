@@ -1,6 +1,6 @@
 //! Passive checks on server HTML. No JavaScript, off-site fetches or inferred rankings.
-use crate::{Audit, Reply, resolve};
-use anyhow::{Result, ensure};
+use crate::{Audit, Reply, follow};
+use anyhow::{Result, bail};
 use reqwest::Url;
 use scraper::{ElementRef, Html, Selector};
 use serde_json::{Value, json};
@@ -291,19 +291,13 @@ fn analyze(
 
 impl Audit {
     fn search_get(&self, path: &str, accept: &str) -> Result<(Url, Reply, usize)> {
-        let mut url = resolve(&self.base, path)?;
-        url.set_fragment(None);
-        for n in 0..=5 {
-            let r = self.read(url.as_str(), accept, None)?;
-            if !matches!(r.status, 301 | 302 | 303 | 307 | 308) {
-                return Ok((url, r, n));
-            }
-            let location = r.header("location");
-            ensure!(!location.is_empty(), "Redirect without location");
-            url = resolve(&url, location)?;
-            url.set_fragment(None);
+        let f = follow(&self.base, path, |url| {
+            self.read(url.as_str(), accept, None)
+        })?;
+        if let Some(stop) = f.stop {
+            bail!("{stop}")
         }
-        anyhow::bail!("Too many redirects")
+        Ok((f.url, f.reply, f.hops.len()))
     }
     pub(super) fn search(&self, paths: &[String], categories: &[&str], out: &mut Value) {
         let robots = self.search_get("/robots.txt", "text/plain").ok();
@@ -316,14 +310,9 @@ impl Audit {
         if categories.contains(&"seo") {
             let path = rules
                 .as_deref()
-                .and_then(|s| {
-                    s.lines()
-                        .filter_map(|l| l.split_once(':'))
-                        .find(|(k, _)| k.trim().eq_ignore_ascii_case("sitemap"))
-                        .map(|(_, v)| v.trim())
-                })
-                .unwrap_or("/sitemap.xml");
-            if let Ok((_, r, _)) = self.search_get(path, "application/xml")
+                .and_then(|s| crate::robots(s).0.into_iter().next())
+                .unwrap_or_else(|| "/sitemap.xml".into());
+            if let Ok((_, r, _)) = self.search_get(&path, "application/xml")
                 && r.status == 200
             {
                 map = sitemap(&r.text())

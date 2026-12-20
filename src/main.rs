@@ -104,6 +104,94 @@ fn bounded(reader: impl Read) -> Result<Vec<u8>> {
     ensure!(body.len() as u64 <= LIMIT, "Over 4MB scan limit");
     Ok(body)
 }
+/// Where a request ended after its redirects.
+struct Followed {
+    url: Url,
+    reply: Reply,
+    hops: Vec<Url>,
+    /// Why the last redirect was not followed.
+    stop: Option<String>,
+}
+/// Follows up to five redirects on the origin of `base`. A redirect to another origin,
+/// without a location or beyond the fifth is kept as the reply and not followed.
+fn follow(base: &Url, path: &str, mut get: impl FnMut(&Url) -> Result<Reply>) -> Result<Followed> {
+    let mut url = resolve(base, path)?;
+    url.set_fragment(None);
+    let mut hops = Vec::new();
+    loop {
+        let reply = get(&url)?;
+        if !matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(Followed {
+                url,
+                reply,
+                hops,
+                stop: None,
+            });
+        }
+        let next = match reply.header("location") {
+            "" => Err("Redirect without location".to_owned()),
+            _ if hops.len() == 5 => Err("Too many redirects".to_owned()),
+            location => resolve(&url, location).map_err(|e| e.to_string()),
+        };
+        match next {
+            Ok(mut next) => {
+                next.set_fragment(None);
+                hops.push(next.clone());
+                url = next;
+            }
+            Err(stop) => {
+                return Ok(Followed {
+                    url,
+                    reply,
+                    hops,
+                    stop: Some(stop),
+                });
+            }
+        }
+    }
+}
+/// The `Sitemap` lines of a robots.txt, and its `Content-Signal` and `Content-Usage` rules
+/// with the user agents of the group they are in.
+fn robots(text: &str) -> (Vec<String>, Vec<Value>) {
+    let (mut sitemaps, mut policy) = (Vec::new(), Vec::new());
+    let (mut agents, mut in_rules) = (Vec::<String>::new(), false);
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.split('#').next().unwrap_or_default();
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim().to_ascii_lowercase().as_str() {
+            "user-agent" => {
+                if in_rules {
+                    (agents, in_rules) = (Vec::new(), false);
+                }
+                agents.push(value.to_owned());
+            }
+            "sitemap" => {
+                if !value.is_empty() {
+                    sitemaps.push(value.to_owned())
+                }
+            }
+            field => {
+                in_rules = true;
+                let rule = match field {
+                    "content-signal" => "Content-Signal",
+                    "content-usage" => "Content-Usage",
+                    _ => continue,
+                };
+                if !value.is_empty() {
+                    policy.push(json!({"rule": rule, "userAgents": agents, "value": value}));
+                }
+            }
+        }
+    }
+    (sitemaps, policy)
+}
+/// A discovery file that answered 200 with something other than an HTML page.
+fn served(d: &Value) -> bool {
+    d["status"] == 200 && d["warning"].is_null() && d["error"].is_null()
+}
 impl Audit {
     fn local(&self) -> bool {
         is_local(&self.base)
@@ -176,11 +264,23 @@ impl Audit {
         Ok(info)
     }
     fn discover(&self, path: &str) -> Result<Value> {
-        let r = self.read(path, "*/*", None)?;
+        let f = follow(&self.base, path, |url| self.read(url.as_str(), "*/*", None))?;
+        let r = &f.reply;
         let mut info = json!({"status":r.status,"type":r.mime()});
+        if !f.hops.is_empty() {
+            info["redirects"] = json!(f.hops.iter().map(Url::as_str).collect::<Vec<_>>());
+        }
+        if let Some(stop) = f.stop {
+            info["location"] = json!(r.header("location"));
+            info["notFollowed"] = json!(stop);
+        }
         if r.status == 200 {
             if r.html() {
                 info["warning"] = json!("HTML fallback")
+            } else if path == "/robots.txt" {
+                let (sitemaps, policy) = robots(&r.text());
+                info["sitemaps"] = json!(sitemaps);
+                info["policy"] = json!(policy);
             } else if path.ends_with(".json") || path.ends_with("api-catalog") {
                 let v: Value = serde_json::from_slice(&r.body)?;
                 info["fields"] = json!(
@@ -205,6 +305,42 @@ impl Audit {
             }
         }
         Ok(info)
+    }
+    /// The discovery files. When /sitemap.xml is not served, the sitemaps robots.txt declares
+    /// on this origin are read instead, up to the first one that is.
+    fn discovery(&self) -> Value {
+        let mut out = json!({});
+        for path in DISCOVERY {
+            out[path] = report(self.discover(path));
+        }
+        if served(&out["/sitemap.xml"]) {
+            return out;
+        }
+        let mut declared = Vec::new();
+        for url in out["/robots.txt"]["sitemaps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .take(5)
+        {
+            let mut d = match self.base.join(url) {
+                Ok(u) if u.origin() == self.base.origin() => report(self.discover(u.as_str())),
+                Ok(_) => json!({"skipped": "on another host, not called"}),
+                Err(_) => json!({"skipped": "not an address"}),
+            };
+            d["url"] = json!(url);
+            d["declaredIn"] = json!("robots.txt");
+            let found = served(&d);
+            declared.push(d);
+            if found {
+                break;
+            }
+        }
+        if !declared.is_empty() {
+            out["/sitemap.xml"]["declared"] = json!(declared);
+        }
+        out
     }
     // Explicit opt-in. No tool name, host or argument comes from remote content.
     fn research(&self) -> Result<Value> {
@@ -498,9 +634,7 @@ fn main() -> Result<()> {
         page["path"] = json!(path);
         out["pages"].as_array_mut().unwrap().push(page)
     }
-    for path in DISCOVERY {
-        out["discovery"][path] = report(a.discover(path))
-    }
+    out["discovery"] = a.discovery();
     if dns {
         out["dnsAid"] = report(a.dns());
     }
@@ -614,6 +748,74 @@ mod tests {
             assert_eq!(ask(long), None);
         }
         assert_eq!(pause(&HeaderMap::new()), None);
+    }
+    #[test]
+    fn robots_sitemaps_and_policy_by_group() {
+        let (sitemaps, policy) = robots(
+            "\u{feff}# Content-Signal: ai-train=yes\n\
+             sitemap:https://example.org/a.xml # first\n\
+             User-Agent: *\n\
+             Allow: /\n\
+             \tcontent-signal :  search=yes, ai-input=yes, ai-train=no  \n\
+             User-agent: Googlebot\r\n\
+             USER-AGENT: bingbot\r\n\
+             Content-Usage: /blog/ train-ai=n # not for the blog\r\n\
+             Content-Signal:\n\
+             SITEMAP: /b.xml\n",
+        );
+        assert_eq!(sitemaps, ["https://example.org/a.xml", "/b.xml"]);
+        assert_eq!(
+            policy,
+            [
+                json!({"rule": "Content-Signal", "userAgents": ["*"], "value": "search=yes, ai-input=yes, ai-train=no"}),
+                json!({"rule": "Content-Usage", "userAgents": ["Googlebot", "bingbot"], "value": "/blog/ train-ai=n"}),
+            ]
+        );
+        assert_eq!(robots("User-agent: *\nDisallow: /\n"), (vec![], vec![]));
+    }
+    #[test]
+    fn redirects_are_followed_on_the_same_origin_only() {
+        let base = Url::parse("https://example.org").unwrap();
+        let reply = |status, location: &str| {
+            let mut headers = HeaderMap::new();
+            if !location.is_empty() {
+                headers.insert("location", location.parse().unwrap());
+            }
+            Reply {
+                status,
+                version: Version::HTTP_11,
+                headers,
+                body: vec![],
+            }
+        };
+        let f = follow(&base, "/sitemap.xml", |url| {
+            Ok(match url.path() {
+                "/sitemap.xml" => reply(301, "/sitemap-index.xml#top"),
+                _ => reply(200, ""),
+            })
+        })
+        .unwrap();
+        assert_eq!(f.url.as_str(), "https://example.org/sitemap-index.xml");
+        assert_eq!(f.hops, std::slice::from_ref(&f.url));
+        assert!(f.stop.is_none() && f.reply.status == 200);
+        let mut calls = 0;
+        let f = follow(&base, "/llms.txt", |_| {
+            calls += 1;
+            Ok(reply(302, "https://other.example/llms.txt"))
+        })
+        .unwrap();
+        assert_eq!((calls, f.reply.status, f.hops.len()), (1, 302, 0));
+        assert!(f.stop.is_some());
+        let mut calls = 0;
+        let f = follow(&base, "/loop", |_| {
+            calls += 1;
+            Ok(reply(307, "/loop"))
+        })
+        .unwrap();
+        assert_eq!((calls, f.hops.len()), (6, 5));
+        assert_eq!(f.stop.as_deref(), Some("Too many redirects"));
+        let f = follow(&base, "/", |_| Ok(reply(308, ""))).unwrap();
+        assert_eq!(f.stop.as_deref(), Some("Redirect without location"));
     }
     #[test]
     fn body_limit() {

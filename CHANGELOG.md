@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Follow up to five same-origin redirects for `robots.txt`, the sitemap, `llms.txt` and the `.well-known` files, and list them in the JSON. A redirect to another host is still not followed.
+
+- Accept a sitemap that robots.txt declares with `Sitemap:` when `/sitemap.xml` is not there.
+
+- Read `Content-Signal` and `Content-Usage` rules in robots.txt. Level 5 accepts them as a content use policy, and `audit` says whether the policy came from a header or robots.txt.
+
 - Add independent Rust audit categories for SEO, AEO and GEO with per-page JSON evidence and advisory findings.
 
 - Inspect JSON-LD offers, hosted Polar links and UCP/ACP discovery with `audit --commerce`.

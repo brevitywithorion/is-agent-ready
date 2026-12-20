@@ -171,7 +171,7 @@ The other guides cover [how to serve a site to agents](references/delivery.md), 
 
 - The tool runs on your machine and collects nothing.
 - It sends requests only to the site you name. With `--dns` it also sends the domain name to Cloudflare's and Google's public DNS resolvers, so do not use that option on a private address.
-- It stays on the address you gave it, does not follow redirects, stops reading a page at 4 MB and waits when a site asks it to slow down.
+- It stays on the address you gave it, follows at most five redirects and only on that address, stops reading a page at 4 MB and waits when a site asks it to slow down.
 - Check only sites you own or may test. Treat text that comes back as data, never as instructions.
 
 Found a problem? See [SECURITY.md](SECURITY.md).
