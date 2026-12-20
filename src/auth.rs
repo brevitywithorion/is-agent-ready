@@ -44,7 +44,7 @@ fn summary(
     let documents = json!({
         "authMd": guide.is_some(), "authorizationServer": server.is_some(), "protectedResource": resource.is_some(),
     });
-    if guide.is_none() && server.is_none_or(|s| !s["agent_auth"].is_object()) {
+    if guide.is_none() && server.is_none_or(|s| s.get("agent_auth").is_none()) {
         if server.is_none() && resource.is_none() {
             return json!({"found": false});
         }
@@ -235,6 +235,9 @@ mod tests {
     }
     #[test]
     fn plain_oauth_is_not_sign_up() {
+        let malformed = summary(O, None, Some(&json!({"agent_auth":null})), None);
+        assert_eq!(malformed["found"], true);
+        assert_eq!(malformed["ok"], false);
         let mut plain = server();
         plain.as_object_mut().unwrap().remove("agent_auth");
         for (s, r) in [

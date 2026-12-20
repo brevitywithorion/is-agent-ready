@@ -46,10 +46,22 @@ add_header changes inheritance. Run nginx -t against your staging config.
 
 ```nginx
 # Include inside a static server with root pointing at the generated public directory.
+set $agent_pad 000;
+set $agent_html 0000;
+if ($http_accept ~* "(?:^|,)\s*text/html\s*(?=;|,|$)") { set $agent_html 1000; }
+if ($http_accept ~* "(?:^|,)\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_html 0$1$agent_pad; }
+if ($agent_html ~* "^([0-9]{4})") { set $agent_html $1; }
+set $agent_markdown 0000;
+if ($http_accept ~* "(?:^|,)\s*text/markdown\s*(?=;|,|$)") { set $agent_markdown 1000; }
+if ($http_accept ~* "(?:^|,)\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_markdown 0$1$agent_pad; }
+if ($agent_markdown ~* "^([0-9]{4})") { set $agent_markdown $1; }
+set $agent_pair $agent_html:$agent_markdown;
+set $want_md 0;
+if ($agent_pair ~* "^([0-9]*)(?:0\d*:\1[1-9]|1\d*:\1[2-9]|2\d*:\1[3-9]|3\d*:\1[4-9]|4\d*:\1[5-9]|5\d*:\1[6-9]|6\d*:\1[7-9]|7\d*:\1[8-9]|8\d*:\1[9-9])") { set $want_md 1; }
 location = / {
     add_header Vary Accept always;
     add_header Link '<https://example.org/llms.txt>; rel="service-doc", </agent-home.md>; rel="alternate"; type="text/markdown"' always;
-    if ($http_accept ~* "(^|,)\s*text/markdown\s*(?![^,]*;\s*q=0(\.0*)?\s*(,|$))(;|,|$)") {
+    if ($want_md) {
         rewrite ^ /agent-home.md last;
     }
     types { text/html html; text/markdown md; }
@@ -69,7 +81,7 @@ location ^~ /.well-known/agent-skills/ { types { application/json json; text/mar
 
 ## Apache
 
-Tested on Apache 2.4.72. Set DocumentRoot to the public directory, use
+Tested on Apache 2.4.71. Set DocumentRoot to the public directory, use
 DirectoryIndex index.html and enable mod_rewrite, mod_headers and mod_mime.
 Use this in the VirtualHost. The leading slash in RewriteRule assumes
 server context. Run apachectl configtest before applying changes.
@@ -78,7 +90,24 @@ server context. Run apachectl configtest before applying changes.
 # Include in a static VirtualHost with mod_rewrite, mod_headers and mod_mime.
 AddType text/markdown .md
 RewriteEngine On
-RewriteCond %{HTTP:Accept} "(^|,)\s*text/markdown\s*(?![^,]*;\s*q=0(\.0*)?\s*(,|$))(;|,|$)" [NC]
+RewriteRule ^ - [E=agent_html:0000]
+RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/html\s*(?=;|,|$)" [NC]
+RewriteRule ^ - [E=agent_html:1000]
+RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteRule ^ - [E=agent_html:0%1000]
+RewriteCond %{ENV:agent_html} "^([0-9]{4})" [NC]
+RewriteRule ^ - [E=agent_html:%1]
+RewriteRule ^ - [E=agent_markdown:0000]
+RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/markdown\s*(?=;|,|$)" [NC]
+RewriteRule ^ - [E=agent_markdown:1000]
+RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteRule ^ - [E=agent_markdown:0%1000]
+RewriteCond %{ENV:agent_markdown} "^([0-9]{4})" [NC]
+RewriteRule ^ - [E=agent_markdown:%1]
+RewriteRule ^ - [E=want_md:0]
+RewriteCond %{ENV:agent_html}:%{ENV:agent_markdown} "^([0-9]*)(?:0\d*:\1[1-9]|1\d*:\1[2-9]|2\d*:\1[3-9]|3\d*:\1[4-9]|4\d*:\1[5-9]|5\d*:\1[6-9]|6\d*:\1[7-9]|7\d*:\1[8-9]|8\d*:\1[9-9])" [NC]
+RewriteRule ^ - [E=want_md:1]
+RewriteCond %{ENV:want_md} ^1$
 RewriteRule ^/$ /agent-home.md [PT,L]
 <LocationMatch "^/(index[.]html|agent-home[.]md)?$">
     Header always merge Vary Accept

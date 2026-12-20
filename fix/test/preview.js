@@ -15,8 +15,8 @@ import {
 } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { audit } from "../src/runtime.js";
-import { improve, stage } from "../src/build.js";
+import { audit, preview } from "../src/runtime.js";
+import { configure, improve, stage } from "../src/build.js";
 
 const exec = promisify(execFile);
 function temp(t) {
@@ -186,4 +186,51 @@ test("ambiguous HTTP hints stop before writing anything", async (t) => {
     /Stack uncertain/,
   );
   assert.equal(existsSync(out), false);
+});
+
+for (const stack of ["nginx", "apache", "cloudflare"]) {
+  test(stack + " respects weights, ties and exclusions", async (t) => {
+    const dir = temp(t);
+    const origin = "https://example.org";
+    stage("example/public", dir);
+    improve(dir, origin);
+    configure(dir, stack, origin);
+    await preview(dir, stack, true, origin, async (url) => {
+      for (const [accept, type] of [
+        ["text/html,text/markdown", "html"],
+        ["text/markdown; charset=utf-8; q=0", "html"],
+        ["text/markdown;q=0.5,text/html;q=0.9", "html"],
+        ["text/markdown;q=0.5,text/html;q=0.50", "html"],
+        ["text/html,text/markdown;q=0.1", "html"],
+        ["text/html;q=0.12,text/markdown;q=0.121", "markdown"],
+        ["text/markdown;q=0.8,text/html;q=0.7", "markdown"],
+      ]) {
+        const r = await fetch(url, { headers: { accept } });
+        await r.text();
+        assert.equal(r.headers.get("content-type").split(";")[0], "text/" + type, accept);
+      }
+    });
+  });
+}
+
+test("public skill URLs stay local and audit errors fail the preview", async (t) => {
+  const dir = temp(t);
+  const origin = "https://example.org";
+  stage("example/public", dir);
+  improve(dir, origin, "no-training");
+  const index = join(dir, "public/.well-known/agent-skills/index.json");
+  const data = JSON.parse(readFileSync(index));
+  data.skills[0].url = origin + data.skills[0].url;
+  writeFileSync(index, JSON.stringify(data));
+  const page = join(dir, "public/index.html");
+  writeFileSync(page, readFileSync(page, "utf8") + '<script type="application/ld+json">{</script>');
+  const out = join(dir, "bundle");
+  await assert.rejects(exec(process.execPath, [
+    "src/cli.js", origin, "--root", join(dir, "public"), "--out", out, "--stack", "nginx",
+  ]), (e) => e.code === 1 && e.stdout.includes("Audit errors remain"));
+  const { before, after } = JSON.parse(readFileSync(join(out, "report.json")));
+  for (const report of [before, after])
+    assert.equal(report.discovery["/.well-known/agent-skills/index.json"].firstDigestMatches, true);
+  assert.equal(after.level.met, true);
+  assert.equal(after.hasErrors, true);
 });

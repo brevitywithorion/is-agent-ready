@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Static previews respect HTML and Markdown quality weights, verify public skill links locally and fail on blocking audit errors. Discovery retains sitemap queries and validates sign-up declarations and Poppy issuer selection.
+
 - An optional document that answers with another status than 200, an HTML page or a body that is not JSON is now reported as missing, not wrong. This covers Poppy, the agent card, UCP and ACP discovery and the `.json` discovery files, so single-page apps, S3 and redirecting hosts no longer fail the audit. Only a 200 that claims to be JSON and does not parse is wrong.
 
 - Notes about what was not checked, such as a host other than the site or an `_a2a` record to compare with `--a2a`, are in a separate `notes` list. `audit` prints them as `review`, and they do not change the exit code.

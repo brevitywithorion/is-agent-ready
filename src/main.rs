@@ -79,8 +79,18 @@ impl Reply {
             Err(_) => Ok(None),
         }
     }
+    fn json_type(&self) -> bool {
+        let mime = self
+            .mime()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        mime.ends_with("/json") || mime.ends_with("+json")
+    }
     fn claims_json(&self) -> bool {
-        self.mime().contains("json") || self.text().trim_start().starts_with(['{', '['])
+        self.json_type() || self.text().trim_start().starts_with(['{', '['])
     }
 }
 /// The tool's own machine, where a site is developed under its public name.
@@ -559,7 +569,11 @@ mod tests {
             let found = reply(status, mime, body).document();
             assert!(matches!(found, Ok(None)), "{status} {mime} {body}");
         }
-        for (mime, body) in [("application/json", ""), ("text/plain", "{\"a\":")] {
+        for (mime, body) in [
+            ("application/json", ""),
+            ("Application/JSON; charset=utf-8", ""),
+            ("text/plain", "{\"a\":"),
+        ] {
             assert!(reply(200, mime, body).document().is_err(), "{mime} {body}");
         }
         let doc = reply(200, "text/plain", "{\"a\":1}").document().unwrap();

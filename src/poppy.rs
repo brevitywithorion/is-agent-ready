@@ -97,16 +97,24 @@ fn validate(
         servers.as_array().is_some_and(|a| !a.is_empty()),
         "missing authorization_servers in resource metadata"
     );
-    if !contains(servers, origin) {
+    let entries = servers.as_array().unwrap();
+    ensure!(
+        entries
+            .iter()
+            .all(|u| https(u) && !u.as_str().unwrap().contains('?')),
+        "invalid authorization server URL"
+    );
+    let selected = match m["auth"].get("issuer") {
+        Some(_) => issuer,
+        None if entries.len() == 1 => &entries[0],
+        None => anyhow::bail!("select the matching issuer"),
+    };
+    ensure!(entries.contains(selected), "select the matching issuer");
+    if selected != origin {
         return Ok(Some(
             "external issuer cannot be verified in a same-origin audit".into(),
         ));
     }
-    ensure!(
-        issuer == origin
-            || (m["auth"].get("issuer").is_none() && servers.as_array().unwrap().len() == 1),
-        "select the matching issuer"
-    );
     let s = server.context("missing issuer metadata")?;
     ensure!(
         s["issuer"] == origin && contains(&s["protected_resources"], origin),
@@ -203,6 +211,13 @@ mod tests {
         let r = json!({"resource":o,"authorization_servers":["https://auth.example.net"]});
         let note = validate(o, &m, Some(&r), None).unwrap().unwrap();
         assert!(note.contains("external issuer"));
+        let mut mismatch = m.clone();
+        mismatch["auth"] = json!({"issuer":o});
+        assert!(validate(o, &mismatch, Some(&r), None).is_err());
+        for invalid in [json!(null), json!("bad"), json!("http://other.test")] {
+            let r = json!({"resource":o,"authorization_servers":[invalid]});
+            assert!(validate(o, &m, Some(&r), None).is_err());
+        }
         let r = json!({"resource":o,"authorization_servers":[]});
         assert!(validate(o, &m, Some(&r), None).is_err());
     }

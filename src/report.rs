@@ -161,6 +161,9 @@ fn audit(a: &Audit, p: &Plan) -> Value {
         };
     }
     out["ok"] = json!(passed(&out));
+    if p.content {
+        out["hasErrors"] = json!(rows(&out).iter().any(|row| row.0 == Mark::Wrong));
+    }
     out
 }
 
@@ -187,6 +190,10 @@ fn content_level(out: &Value) -> Value {
         (
             "Markdown negotiation",
             page["status"][0] == 200
+                && page["types"][0]
+                    .as_str()
+                    .and_then(|t| t.split(';').next())
+                    .is_some_and(|t| t.trim().eq_ignore_ascii_case("text/html"))
                 && page["status"][2] == 200
                 && page["markdown"] == true
                 && page["varies"] == true
@@ -586,7 +593,7 @@ mod tests {
     #[test]
     fn static_content_can_pass_without_a_backend() {
         let mut data = json!({"base":"https://example.org",
-            "pages":[{"status":[200,200,200],"markdown":true,"varies":true,"htmlRestored":true,"discoveryLink":true}],
+            "pages":[{"status":[200,200,200],"types":["text/html; charset=utf-8"],"markdown":true,"varies":true,"htmlRestored":true,"discoveryLink":true}],
             "discovery":{"/robots.txt":{"rules":true,"aiBotRules":true,"policy":"ai-train=no","status":200},"/sitemap.xml":{"status":200}},
             "auth":{"found":false},"a2a":{"found":false}
         });
@@ -596,6 +603,9 @@ mod tests {
         assert!(words(&data).contains("missing  A2A agent card"));
         assert!(words(&data).contains("DNS-AID not checked"));
         assert!(!rows(&data).iter().any(|row| row.0 == Mark::Wrong));
+        data["pages"][0]["types"][0] = json!("text/markdown");
+        assert_eq!(content_level(&data)["met"], false);
+        data["pages"][0]["types"][0] = json!("text/html");
         for field in ["discoveryLink", "varies", "htmlRestored", "markdown"] {
             data["pages"][0][field] = json!(false);
             assert_eq!(content_level(&data)["met"], false);

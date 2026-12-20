@@ -162,7 +162,7 @@ fn profile(
             return None;
         }
     };
-    if !reply.mime().contains("json") {
+    if !reply.json_type() {
         issues.push(format!("{name} discovery is served as {}", reply.mime()));
     }
     match check(&doc) {
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!((bad, issues.len()), (None, 1));
         let mut issues = Vec::new();
         let doc = r#"{"ucp":{"version":"2026-08-25","capabilities":{}}}"#;
-        let empty = ucp(&reply(200, "application/json", doc), &mut issues);
+        let empty = ucp(&reply(200, "Application/JSON", doc), &mut issues);
         assert_eq!((empty, issues.len()), (Some(json!(false)), 0));
         let invalid = ucp(&reply(200, "text/plain", r#"{"ucp":{}}"#), &mut issues);
         assert_eq!(invalid, Some(Value::Null));

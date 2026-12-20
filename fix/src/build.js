@@ -1,3 +1,4 @@
+import { negotiation, prefersMarkdown } from "./accept.js";
 import { catalogs } from "./catalog.js";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, lstatSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
@@ -152,11 +153,7 @@ export function configure(dir, stack, origin) {
     if (url.pathname !== '/' || !['GET','HEAD'].includes(request.method))
       return env.ASSETS.fetch(request)
     const accept = request.headers.get('accept') || ''
-    const markdown = accept.split(',').some(item => {
-      const [type,...params] = item.toLowerCase().trim().split(/\\s*;\\s*/)
-      const q = Number(params.find(p=>p.startsWith('q='))?.slice(2) ?? 1)
-      return type === 'text/markdown' && q > 0 && q <= 1
-    })
+    const markdown = (${prefersMarkdown.toString()})(accept)
     if (markdown) url.pathname = '/agent-home.md'
     const asset = await env.ASSETS.fetch(new Request(url,request))
     const result = new Response(asset.body,asset)
@@ -185,7 +182,8 @@ export function configure(dir, stack, origin) {
       const conf = `# Include in a static VirtualHost with mod_rewrite, mod_headers and mod_mime.
 AddType text/markdown .md
 RewriteEngine On
-RewriteCond %{HTTP:Accept} "(^|,)\\s*text/markdown\\s*(?![^,]*;\\s*q=0(\\.0*)?\\s*(,|$))(;|,|$)" [NC]
+${negotiation("apache")}
+RewriteCond %{ENV:want_md} ^1$
 RewriteRule ^/$ /agent-home.md [PT,L]
 <LocationMatch "^/(index[.]html|agent-home[.]md)?$">
     Header always merge Vary Accept
@@ -197,10 +195,11 @@ ${hasCatalog ? '<Location "/.well-known/api-catalog">\n    ForceType application
       return;
     }
     const conf = `# Include inside a static server with root pointing at the generated public directory.
+${negotiation("nginx")}
 location = / {
     add_header Vary Accept always;
     add_header Link '${link}' always;
-    if ($http_accept ~* "(^|,)\\s*text/markdown\\s*(?![^,]*;\\s*q=0(\\.0*)?\\s*(,|$))(;|,|$)") {
+    if ($want_md) {
         rewrite ^ /agent-home.md last;
     }
     types { text/html html; text/markdown md; }

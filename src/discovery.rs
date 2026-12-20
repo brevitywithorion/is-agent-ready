@@ -56,6 +56,20 @@ impl Audit {
         }
         Ok((f.url, f.reply, f.hops.len()))
     }
+    // Resolve public skill links against the preview origin, then fetch only
+    // from the local server. Never send the request to the public host.
+    fn skill_url(&self, link: &str) -> Result<Url> {
+        if self.local()
+            && let Ok(origin) = std::env::var("IS_AGENT_READY_PREVIEW_ORIGIN")
+        {
+            let public = resolve(&Url::parse(&origin)?, link)?;
+            let mut local = self.base.clone();
+            local.set_path(public.path());
+            local.set_query(public.query());
+            return Ok(local);
+        }
+        resolve(&self.base, link)
+    }
     fn discover(&self, path: &str, requested: &str) -> Result<Value> {
         let f = follow(&self.base, requested, |url| {
             self.read(url.as_str(), "*/*", None)
@@ -86,11 +100,10 @@ impl Audit {
                 if path.ends_with("agent-skills/index.json")
                     && let (Some(url), Some(digest)) =
                         (skill["url"].as_str(), skill["digest"].as_str())
-                    && resolve(&self.base, url)?
-                        .path()
-                        .starts_with("/.well-known/agent-skills/")
+                    && let url = self.skill_url(url)?
+                    && url.path().starts_with("/.well-known/agent-skills/")
                 {
-                    let file = self.read(url, "*/*", None)?;
+                    let file = self.read(url.as_str(), "*/*", None)?;
                     info["firstDigestMatches"] =
                         json!(file.status == 200 && digest == fingerprint(&file.body));
                 }
@@ -239,7 +252,9 @@ fn robots(base: &Url, text: &str, info: &mut Value) {
             "sitemap" if maps.len() < 3 => {
                 if let Ok(mut url) = resolve(base, value) {
                     url.set_fragment(None);
-                    if url.path() != "/sitemap.xml" && !maps.contains(&url.to_string()) {
+                    if (url.path() != "/sitemap.xml" || url.query().is_some())
+                        && !maps.contains(&url.to_string())
+                    {
                         maps.push(url.to_string());
                     }
                 }
@@ -393,6 +408,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn distinct_sitemap_query() {
+        let mut info = json!({});
+        robots(
+            &Url::parse("https://example.org/").unwrap(),
+            "Sitemap: /sitemap.xml\nSitemap: /sitemap.xml?format=xml",
+            &mut info,
+        );
+        assert_eq!(
+            info["sitemaps"],
+            json!(["https://example.org/sitemap.xml?format=xml"])
+        );
+    }
     #[test]
     fn robots_directives_are_bounded_and_same_origin() {
         let mut info = json!({});

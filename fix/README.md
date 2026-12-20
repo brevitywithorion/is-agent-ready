@@ -39,7 +39,7 @@ node fix https://example.org --root ../site/dist --out ../site-preview
 - Each preview runs the read-only Rust audit with the Level 5 content profile and commerce checks.
   Review report.json for full evidence, including outstanding service checks.
   Use `--json` to also print it. A failed local run, a regression in the summary,
-  or broken Markdown negotiation or HTML fallback produces a nonzero exit.
+  or a blocking audit error or broken Markdown or HTML delivery produces a nonzero exit.
   An optional missing feature alone does not fail the command.
 - Existing assets take priority. Missing files get a public guide, an indexed
   reading skill with a SHA-256 digest, a Markdown homepage, robots.txt and a

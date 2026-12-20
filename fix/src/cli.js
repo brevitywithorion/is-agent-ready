@@ -82,10 +82,10 @@ async function main() {
   if (!["nginx", "cloudflare", "apache"].includes(stack)) throw Error("Unknown stack");
   mkdirSync(out);
   stage(root, out);
-  const before = await preview(out, stack, false);
+  const before = await preview(out, stack, false, url.origin);
   const added = improve(out, url.origin, v.policy);
   configure(out, stack, url.origin);
-  const after = await preview(out, stack, true);
+  const after = await preview(out, stack, true, url.origin);
   const initial = facts(before),
     final = facts(after);
   const changes = Object.keys(initial).map((name) => ({
@@ -112,7 +112,7 @@ async function main() {
         (c.before ? "pass" : "gap ") + " → " + (c.after ? "pass" : "gap ") + "  " + c.name,
       );
     console.log(
-      after.level.met
+      after.hasErrors ? "Audit errors remain. Review report.json." : after.level.met
         ? "Level 5 content checks passed."
         : "Remaining Level 5 content checks: " +
             after.level.needs
@@ -123,6 +123,7 @@ async function main() {
     console.log("Review " + join(out, "report.json") + ". No deployment performed.");
   }
   if (
+    after.hasErrors ||
     changes.some((c) => c.before && !c.after) ||
     !final["Markdown negotiation"] ||
     !final["HTML fallback"]

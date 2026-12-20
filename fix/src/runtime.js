@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { once } from "node:events";
@@ -12,7 +13,7 @@ const exec = promisify(execFile);
 const binary =
   process.env.IS_AGENT_READY ||
   fileURLToPath(new URL("../../target/debug/is-agent-ready", import.meta.url));
-export async function audit(url) {
+export async function audit(url, origin) {
   // Level 5 gaps are expected on a static site. Preserve the full report.
   const result = await exec(
     binary,
@@ -20,7 +21,7 @@ export async function audit(url) {
     {
       timeout: 60000,
       maxBuffer: 8000000,
-      env: { ...process.env, NO_PROXY: "localhost,127.0.0.1" },
+      env: { ...process.env, IS_AGENT_READY_PREVIEW_ORIGIN: origin, NO_PROXY: "localhost,127.0.0.1" },
     },
   ).catch((e) => {
     if (e.code === 1 && e.stdout) return e;
@@ -32,7 +33,7 @@ export async function audit(url) {
   return data;
 }
 
-async function cloudflare(dir, after) {
+async function cloudflare(dir, after, origin, inspect) {
   const { Miniflare } = await import("miniflare");
   const mf = new Miniflare({
     host: "127.0.0.1",
@@ -56,7 +57,7 @@ async function cloudflare(dir, after) {
     ],
   });
   try {
-    return await audit((await mf.ready).origin);
+    return await inspect((await mf.ready).origin, origin);
   } finally {
     await mf.dispose();
   }
@@ -70,7 +71,7 @@ async function freePort() {
   await new Promise((resolve) => listener.close(resolve));
   return port;
 }
-function apacheConfig(dir, after, port, run) {
+function apacheConfig(dir, after, port, run, marker) {
   const modules = process.env.APACHE_MODULES || "/usr/lib/apache2/modules";
   const names = ["mpm_event", "authz_core", "dir", "mime", "rewrite", "headers"];
   writeFileSync(
@@ -79,6 +80,7 @@ function apacheConfig(dir, after, port, run) {
   );
   return `ServerRoot "${run}"
 ServerName localhost
+Header always set X-Preview-Id "${marker}"
 Listen 127.0.0.1:${port}
 PidFile "${run}/server.pid"
 ErrorLog "${run}/error.log"
@@ -98,11 +100,12 @@ ${after ? 'Include "' + dir + '/agent-ready.conf"' : ""}
 `;
 }
 
-async function localServer(dir, after, stack) {
+async function localServer(dir, after, stack, origin, inspect) {
   const apache = stack === "apache";
   const bin = apache ? process.env.APACHE_BIN || "apache2" : process.env.NGINX_BIN || "nginx";
   if (!/^[a-zA-Z0-9_./ -]+$/.test(dir))
     throw Error("Use an output path without special characters for " + stack);
+  const marker = randomUUID();
   const port = await freePort();
   const run = mkdtempSync(join(tmpdir(), "ready-" + stack + "-"));
   const args = apache
@@ -114,7 +117,7 @@ async function localServer(dir, after, stack) {
     writeFileSync(
       join(run, apache ? "httpd.conf" : "nginx.conf"),
       apache
-        ? apacheConfig(dir, after, port, run)
+        ? apacheConfig(dir, after, port, run, marker)
         : `daemon off;
 master_process off;
 pid server.pid;
@@ -131,6 +134,7 @@ http {
   server {
     listen 127.0.0.1:${port};
     root "${dir}/public";
+    location = /__preview_ready { add_header X-Preview-Id "${marker}" always; return 204; }
     ${after ? 'include "' + dir + '/agent-ready.conf";' : ""}
   }
 }`,
@@ -141,12 +145,13 @@ http {
     for (let i = 0; i < 80; i++) {
       if (child.exitCode !== null) break;
       try {
-        const r = await fetch(url, {
+        const r = await fetch(url + "/__preview_ready", {
           method: "HEAD",
           redirect: "manual",
           signal: AbortSignal.timeout(500),
         });
-        if (r.ok) return await audit(url);
+        if (r.headers.get("x-preview-id") !== marker) throw Error("Unexpected preview server");
+        return await inspect(url, origin);
       } catch (e) {
         if (e.cause?.code !== "ECONNREFUSED") throw e;
       }
@@ -162,5 +167,5 @@ http {
     rmSync(run, { recursive: true, force: true });
   }
 }
-export const preview = (dir, stack, after) =>
-  stack === "cloudflare" ? cloudflare(dir, after) : localServer(dir, after, stack);
+export const preview = (dir, stack, after, origin, inspect = audit) =>
+  stack === "cloudflare" ? cloudflare(dir, after, origin, inspect) : localServer(dir, after, stack, origin, inspect);
