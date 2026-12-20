@@ -188,6 +188,7 @@ impl Audit {
         bail!("the site answers 429, too many requests. Try again later")
     }
     fn page(&self, path: &str) -> Result<Value> {
+        let page_url = resolve(&self.base, path)?;
         let h = self.read(path, "text/html", None)?;
         let m = self.read(path, "text/markdown", None)?;
         let again = self.read(path, "text/html,text/markdown;q=0", None)?;
@@ -224,8 +225,8 @@ impl Audit {
             if let Some(c) = pat.captures(link.to_str().unwrap_or_default()) {
                 let alt = &c[1];
                 info["alternate"] = json!(alt);
-                if resolve(&self.base, alt).is_ok() {
-                    let a = self.read(alt, "*/*", None)?;
+                if let Ok(alt_url) = resolve(&page_url, alt) {
+                    let a = self.read(alt_url.as_str(), "*/*", None)?;
                     info["alternateMatches"] = json!(a.status == 200 && a.body == m.body)
                 }
                 break;
@@ -711,5 +712,75 @@ mod tests {
     fn body_limit() {
         assert!(bounded(std::io::repeat(1).take(LIMIT)).is_ok());
         assert!(bounded(std::io::repeat(1)).is_err())
+    }
+    #[test]
+    fn relative_markdown_link_resolves_against_page_url() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let check = |page_path: &'static str,
+                     link_target: &'static str,
+                     expected_req: &'static str|
+         -> Value {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = std::thread::spawn(move || {
+                for _ in 0..4 {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut req_line = String::new();
+                    reader.read_line(&mut req_line).unwrap();
+                    let req_path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                    let mut accept = String::new();
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("accept")
+                        {
+                            accept = v.trim().to_owned();
+                        }
+                    }
+                    let resp = if req_path == expected_req {
+                        let body = "# Guide\n";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else if req_path == page_path && accept == "text/markdown" {
+                        let body = "# Guide\n";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\nVary: Accept\r\nLink: <{link_target}>; rel=\"alternate\"; type=\"text/markdown\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else if req_path == page_path {
+                        let body = "<!doctype html><p>Guide</p>";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nVary: Accept\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_owned()
+                    };
+                    stream.write_all(resp.as_bytes()).unwrap();
+                }
+            });
+            let target = Url::parse(&format!("http://{addr}/")).unwrap();
+            let audit = open(&target).unwrap();
+            let page = audit.page(page_path).unwrap();
+            handle.join().unwrap();
+            page
+        };
+
+        let rel = check("/docs/", "guide.md", "/docs/guide.md");
+        assert_eq!(rel["alternate"], json!("guide.md"));
+        assert_eq!(rel["alternateMatches"], json!(true));
+
+        let root_rel = check("/docs/", "/guide.md", "/guide.md");
+        assert_eq!(root_rel["alternate"], json!("/guide.md"));
+        assert_eq!(root_rel["alternateMatches"], json!(true));
     }
 }
