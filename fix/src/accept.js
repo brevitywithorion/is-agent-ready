@@ -3,6 +3,7 @@ export function prefersMarkdown(accept) {
   const weights = new Map();
   for (const item of accept.toLowerCase().split(",")) {
     const [type, ...params] = item.split(";").map((s) => s.trim());
+    if (weights.has(type)) continue;
     const q = params.find((p) => /^q\s*=/.test(p));
     const weight = q ? Number(q.split("=")[1]) : 1;
     weights.set(type, weight >= 0 && weight <= 1 ? weight : 0);
@@ -40,7 +41,9 @@ export function negotiation(stack) {
     ["markdown", "text/markdown", variable("agent_text")],
   ]) {
     const key = "agent_" + name;
-    const start = "(?:^|,)\\s*" + range + "\\s*(?=;|,|$)";
+    // Stop at the first occurrence, including an implicit quality of one.
+    const media = "\\s*" + range + "\\s*(?=;|,|$)";
+    const start = "^(?:(?!" + media + ")[^,]*,)*" + media;
     assign(key, fallback);
     assign(key, "1000", accept, start);
     assign(key, nginx ? "0$1$agent_pad" : "0%1000", accept,

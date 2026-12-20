@@ -30,6 +30,8 @@ export async function audit(url, origin) {
   const data = JSON.parse(result.stdout);
   if (data.pages?.[0]?.status?.[0] !== 200)
     throw Error("Preview homepage unavailable: " + JSON.stringify(data.pages?.[0]));
+  if (typeof data.hasErrors !== "boolean" || typeof data.pages[0].htmlVaries !== "boolean")
+    throw Error("Incompatible audit report. Build the Rust CLI from this checkout and check IS_AGENT_READY.");
   return data;
 }
 
@@ -113,6 +115,11 @@ async function localServer(dir, after, stack, origin, inspect) {
     : ["-p", run + "/", "-c", "nginx.conf", "-e", "stderr"];
   const url = "http://127.0.0.1:" + port;
   let child;
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  function shutdown(signal) {
+    if (child?.pid && child.exitCode === null) child.kill();
+    process.kill(process.pid, signal);
+  }
   try {
     writeFileSync(
       join(run, apache ? "httpd.conf" : "nginx.conf"),
@@ -141,6 +148,7 @@ http {
     );
     await exec(bin, ["-t", ...args]);
     child = spawn(bin, args, { stdio: ["ignore", "ignore", "inherit"] });
+    for (const signal of signals) process.once(signal, shutdown);
     await once(child, "spawn");
     for (let i = 0; i < 80; i++) {
       if (child.exitCode !== null) break;
@@ -159,6 +167,7 @@ http {
     }
     throw Error(stack + " did not start");
   } finally {
+    for (const signal of signals) process.off(signal, shutdown);
     if (child?.pid && child.exitCode === null && !child.signalCode) {
       const done = once(child, "exit");
       child.kill();

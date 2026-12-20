@@ -428,12 +428,17 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
         ("poppy", "Poppy discovery (optional)"),
         ("dnsAid", "DNS discovery"),
     ] {
+        let problem = if key == "dnsAid" && out["level"]["profile"] == "content" {
+            Mark::Review
+        } else {
+            Mark::Wrong
+        };
         let part = &out[key];
         if part.is_null() {
             continue;
         }
         if let Some(e) = part["error"].as_str() {
-            add(Mark::Wrong, format!("{name}: {e}"));
+            add(problem, format!("{name}: {e}"));
         } else if part["found"] != true {
             match part["seen"].as_str() {
                 Some(seen) => add(Mark::Missing, format!("{name} ({seen})")),
@@ -444,7 +449,7 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
         }
         for issue in part["issues"].as_array().into_iter().flatten() {
             add(
-                Mark::Wrong,
+                problem,
                 format!("{name}: {}", issue.as_str().unwrap_or_default()),
             );
         }
@@ -607,6 +612,12 @@ mod tests {
         data["pages"][0]["types"][0] = json!("text/markdown");
         assert_eq!(content_level(&data)["met"], false);
         data["pages"][0]["types"][0] = json!("text/html");
+        data["dnsAid"] = json!({"found":true,"ok":false,"issues":["mismatch"]});
+        assert!(passed(&data));
+        assert!(rows(&data).contains(&(Mark::Review, "DNS discovery: mismatch".into())));
+        data["level"]["profile"] = json!("full");
+        assert!(!passed(&data));
+        data["level"]["profile"] = json!("content");
         for field in [
             "discoveryLink",
             "varies",

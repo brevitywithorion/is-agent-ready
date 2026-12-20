@@ -23,6 +23,8 @@ Sitemap: https://example.com/sitemap.xml
 
 The values above are an example. Use the same values in the `Content-Signal` header below.
 
+For repeated media ranges, the first occurrence determines the weight.
+
 ## nginx
 
 Save this as `/etc/nginx/conf.d/agents.conf`, or merge it into your `http` block. Change `listen`, `root` and add your `server_name`. Then run `nginx -t` and reload.
@@ -63,20 +65,20 @@ server {
     # Compare explicit quality weights in thousandths. HTML wins ties.
     set $agent_pad 000;
     set $agent_all 0000;
-    if ($http_accept ~* "(?:^|,)\s*[*]/[*]\s*(?=;|,|$)") { set $agent_all 1000; }
-    if ($http_accept ~* "(?:^|,)\s*[*]/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_all 0$1$agent_pad; }
+    if ($http_accept ~* "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))[^,]*,)*\s*[*]/[*]\s*(?=;|,|$)") { set $agent_all 1000; }
+    if ($http_accept ~* "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))[^,]*,)*\s*[*]/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_all 0$1$agent_pad; }
     if ($agent_all ~* "^([0-9]{4})") { set $agent_all $1; }
     set $agent_text $agent_all;
-    if ($http_accept ~* "(?:^|,)\s*text/[*]\s*(?=;|,|$)") { set $agent_text 1000; }
-    if ($http_accept ~* "(?:^|,)\s*text/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_text 0$1$agent_pad; }
+    if ($http_accept ~* "^(?:(?!\s*text/[*]\s*(?=;|,|$))[^,]*,)*\s*text/[*]\s*(?=;|,|$)") { set $agent_text 1000; }
+    if ($http_accept ~* "^(?:(?!\s*text/[*]\s*(?=;|,|$))[^,]*,)*\s*text/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_text 0$1$agent_pad; }
     if ($agent_text ~* "^([0-9]{4})") { set $agent_text $1; }
     set $agent_html $agent_text;
-    if ($http_accept ~* "(?:^|,)\s*text/html\s*(?=;|,|$)") { set $agent_html 1000; }
-    if ($http_accept ~* "(?:^|,)\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_html 0$1$agent_pad; }
+    if ($http_accept ~* "^(?:(?!\s*text/html\s*(?=;|,|$))[^,]*,)*\s*text/html\s*(?=;|,|$)") { set $agent_html 1000; }
+    if ($http_accept ~* "^(?:(?!\s*text/html\s*(?=;|,|$))[^,]*,)*\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_html 0$1$agent_pad; }
     if ($agent_html ~* "^([0-9]{4})") { set $agent_html $1; }
     set $agent_markdown $agent_text;
-    if ($http_accept ~* "(?:^|,)\s*text/markdown\s*(?=;|,|$)") { set $agent_markdown 1000; }
-    if ($http_accept ~* "(?:^|,)\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_markdown 0$1$agent_pad; }
+    if ($http_accept ~* "^(?:(?!\s*text/markdown\s*(?=;|,|$))[^,]*,)*\s*text/markdown\s*(?=;|,|$)") { set $agent_markdown 1000; }
+    if ($http_accept ~* "^(?:(?!\s*text/markdown\s*(?=;|,|$))[^,]*,)*\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)") { set $agent_markdown 0$1$agent_pad; }
     if ($agent_markdown ~* "^([0-9]{4})") { set $agent_markdown $1; }
     set $agent_pair $agent_html:$agent_markdown;
     set $want_md 0;
@@ -107,30 +109,30 @@ AddCharset UTF-8 .md
 RewriteEngine On
 
 RewriteRule ^ - [E=agent_all:0000]
-RewriteCond %{HTTP:Accept} "(?:^|,)\s*[*]/[*]\s*(?=;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))[^,]*,)*\s*[*]/[*]\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_all:1000]
-RewriteCond %{HTTP:Accept} "(?:^|,)\s*[*]/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*[*]/[*]\s*(?=;|,|$))[^,]*,)*\s*[*]/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
 RewriteRule ^ - [E=agent_all:0%1000]
 RewriteCond %{ENV:agent_all} "^([0-9]{4})" [NC]
 RewriteRule ^ - [E=agent_all:%1]
 RewriteRule ^ - [E=agent_text:%{ENV:agent_all}]
-RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/[*]\s*(?=;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/[*]\s*(?=;|,|$))[^,]*,)*\s*text/[*]\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_text:1000]
-RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/[*]\s*(?=;|,|$))[^,]*,)*\s*text/[*]\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
 RewriteRule ^ - [E=agent_text:0%1000]
 RewriteCond %{ENV:agent_text} "^([0-9]{4})" [NC]
 RewriteRule ^ - [E=agent_text:%1]
 RewriteRule ^ - [E=agent_html:%{ENV:agent_text}]
-RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/html\s*(?=;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/html\s*(?=;|,|$))[^,]*,)*\s*text/html\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_html:1000]
-RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/html\s*(?=;|,|$))[^,]*,)*\s*text/html\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
 RewriteRule ^ - [E=agent_html:0%1000]
 RewriteCond %{ENV:agent_html} "^([0-9]{4})" [NC]
 RewriteRule ^ - [E=agent_html:%1]
 RewriteRule ^ - [E=agent_markdown:%{ENV:agent_text}]
-RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/markdown\s*(?=;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/markdown\s*(?=;|,|$))[^,]*,)*\s*text/markdown\s*(?=;|,|$)" [NC]
 RewriteRule ^ - [E=agent_markdown:1000]
-RewriteCond %{HTTP:Accept} "(?:^|,)\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
+RewriteCond %{HTTP:Accept} "^(?:(?!\s*text/markdown\s*(?=;|,|$))[^,]*,)*\s*text/markdown\s*(?=;|,|$)[^,]*;\s*q\s*=\s*0(?:\.([0-9]{0,3}))?\s*(?:;|,|$)" [NC]
 RewriteRule ^ - [E=agent_markdown:0%1000]
 RewriteCond %{ENV:agent_markdown} "^([0-9]{4})" [NC]
 RewriteRule ^ - [E=agent_markdown:%1]

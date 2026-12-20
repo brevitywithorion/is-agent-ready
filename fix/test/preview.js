@@ -204,6 +204,8 @@ for (const stack of ["nginx", "apache", "cloudflare"]) {
         ["*/*,text/*;q=0.2,text/markdown;q=0.3", "markdown"],
         ["text/*,text/markdown;q=0", "html"],
         ["text/*", "html"],
+        ["text/*;q=0.8,text/*;q=0.5,text/markdown;q=0.6", "html"],
+        ["text/html,text/html;q=0.2,text/markdown;q=0.6", "html"],
         ["text/markdown; charset=utf-8; q=0", "html"],
         ["text/markdown;q=0.5,text/html;q=0.9", "html"],
         ["text/markdown;q=0.5,text/html;q=0.50", "html"],
@@ -242,6 +244,7 @@ test("public skill URLs stay local and audit errors fail the preview", async (t)
 });
 
 test("verify redirected skills and retain malformed OAuth errors", async (t) => {
+  let metadata = "{";
   const content = "Read the public site.";
   const digest = "sha256:" + createHash("sha256").update(content).digest("hex");
   const url = "/.well-known/agent-skills/sample/SKILL.md";
@@ -259,7 +262,7 @@ test("verify redirected skills and retain malformed OAuth errors", async (t) => 
         return res.end(content);
       case "/.well-known/oauth-authorization-server":
         res.setHeader("Content-Type", "application/json");
-        return res.end("{");
+        return res.end(metadata);
       default:
         res.writeHead(404);
         res.end();
@@ -268,5 +271,7 @@ test("verify redirected skills and retain malformed OAuth errors", async (t) => 
   const report = await audit(base);
   assert.equal(report.discovery["/.well-known/agent-skills/index.json"].firstDigestMatches, true);
   assert.match(report.auth.error, /invalid JSON/);
+  metadata = "[]";
+  assert.match((await audit(base)).auth.error, /expected a JSON object/);
   assert.equal(report.hasErrors, true);
 });
