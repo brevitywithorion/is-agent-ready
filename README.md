@@ -135,7 +135,9 @@ For Codex, use `~/.codex/skills/is-agent-ready`. Then ask, for example:
 
 > Use is-agent-ready to check whether an event organizer can find my Turkish slides and English talk recording. Verify that each link belongs to the right event.
 
-The skill reads four guides when it needs them: [how to serve a site to agents](references/delivery.md), [how to build an agent with sign-up](references/agent.md), [how to do that on Cloudflare](references/cloudflare.md) and [what to check before and after a release](references/release.md).
+For repeat visits, ask the skill to [refresh the site](references/refresh.md). It compares verified facts with the last local snapshot and flags sources it couldn’t check.
+
+The other guides cover [how to serve a site to agents](references/delivery.md), [how to build an agent with sign-up](references/agent.md), [how to do that on Cloudflare](references/cloudflare.md) and [what to check before and after a release](references/release.md).
 
 ## Security and privacy
 
@@ -152,4 +154,43 @@ Licensed under [MIT](LICENSE-MIT). © [Erkam Yaman](https://github.com/erkamyama
 
 <p align="center">
   Made in Türkiye 🇹🇷 by <a href="https://github.com/erkamyaman">erKam Yaman</a>, also the maker of <a href="https://github.com/erkamyaman/rust-anything">Rust Anything</a>
+</p>
+
+## Sponsors
+
+<p align="center">
+  <a href="https://github.com/erkamyaman/is-agent-ready">is-agent-ready</a> is free and open source. If it helps your work, please consider sponsoring it.<br>
+  Your support keeps development going.
+</p>
+
+<p align="center">
+  <a href="https://coderabbit.link/er-kam">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/company-dark.svg">
+      <img src="docs/assets/sponsors/company-light.svg" width="800" alt="Company sponsor: CodeRabbit">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://www.atakdomain.com/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/domain-dark.svg">
+      <img src="docs/assets/sponsors/domain-light.svg" width="800" alt="Domain sponsor: Atak Domain">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/sponsors-dark.svg">
+      <img src="docs/assets/sponsors/sponsors-light.svg" width="800" alt="Sponsors: Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Ashley Hunter, Fatih Uzuntaş, bugrcvi, starwish.ing, omerrgoren">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><img src="https://img.shields.io/badge/Become_a_sponsor-%E2%9D%A4-db61a2?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Become a sponsor"></a>
+  <a href="https://buymeacoffee.com/erkamyaman"><img src="https://img.shields.io/badge/Buy_me_a_coffee-%E2%98%95-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>

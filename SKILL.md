@@ -1,11 +1,15 @@
 ---
 name: is-agent-ready
-description: Audit, implement and verify agent-friendly websites. Use for Markdown negotiation, search for agents, llms.txt, public MCP and WebMCP tools, A2A agents and Agent Cards, agent sign-up with auth.md and OAuth, DNS-AID, Level 5, skill discovery, content freshness, and deployment checks. Use for agent-readiness assessments or site changes, not ordinary SEO or local coding-agent setup.
+description: Audit, implement and verify agent-friendly websites. Use for Markdown negotiation, search for agents, llms.txt, public MCP and WebMCP tools, A2A agents and Agent Cards, agent sign-up with auth.md and OAuth, DNS-AID, Level 5, skill discovery, content freshness, daily or weekly refreshes, changes since the last run, and deployment checks. Use for agent-readiness assessments or site changes, not ordinary SEO or local coding-agent setup.
 ---
 
 # Is Agent Ready
 
 Identify the target site, its publishing process and the questions real visitors ask. Distinguish an audit from authorization to edit, publish or change DNS. Keep site-specific audit results and credentials out of public skill files. A site's public reading skill should only describe its own public interface.
+
+## Repeat visits
+
+For refreshes and recurring checks, follow the [refresh workflow](references/refresh.md) before the audit and record the verified facts afterwards. Keep separate local state for each origin.
 
 ## Audit
 

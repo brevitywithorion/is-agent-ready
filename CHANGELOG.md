@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Remember verified site facts between skill runs and report changes or incomplete refreshes.
+
 ## 1.0.0
 
 - Install the Rust CLI from crates.io or run it through the @erkamyaman/is-agent-ready npm package.
