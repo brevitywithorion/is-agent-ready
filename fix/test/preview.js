@@ -1,0 +1,182 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  cpSync,
+  symlinkSync,
+  existsSync,
+} from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { audit } from "../src/runtime.js";
+import { improve, stage } from "../src/build.js";
+
+const exec = promisify(execFile);
+function temp(t) {
+  const dir = mkdtempSync(join(tmpdir(), "ready-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function site(t, handler) {
+  const server = createServer(handler);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  return "http://127.0.0.1:" + server.address().port;
+}
+
+for (const stack of ["nginx", "cloudflare", "apache"]) {
+  test(stack + " autodetection, build and real rescan", async (t) => {
+    const dir = temp(t);
+    cpSync("example/public", join(dir, "public"), { recursive: true });
+    writeFileSync(
+      join(dir, "public", "openapi.json"),
+      JSON.stringify({ openapi: "3.1.0", info: { title: "API" }, paths: { "/info": { get: {} } } }),
+    );
+    writeFileSync(
+      join(
+        dir,
+        stack === "apache" ? "httpd.conf" : stack === "nginx" ? "nginx.conf" : "wrangler.toml",
+      ),
+      "",
+    );
+    const args = [
+      "src/cli.js",
+      "https://example.org",
+      "--root",
+      join(dir, "public"),
+      "--out",
+      join(dir, "bundle"),
+      "--policy",
+      "no-training",
+      "--json",
+    ];
+    const { stdout } = await exec(process.execPath, args);
+    const result = JSON.parse(stdout);
+    assert.equal(result.stack, stack);
+    assert.equal(
+      result.after.discovery["/.well-known/api-catalog"].type,
+      "application/linkset+json",
+    );
+    assert.ok(result.changes.every((c) => c.after));
+    assert.equal(result.before.pages[0].markdown, false);
+    assert.equal(result.after.pages[0].alternateMatches, true);
+    assert.equal(result.after.pages[0].htmlRestored, true);
+    assert.equal(result.after.level.profile, "content");
+    assert.equal(result.before.level.met, false);
+    assert.equal(result.after.level.met, true);
+    assert.equal(result.after.ok, true);
+    if (stack !== "cloudflare") assert.ok(result.after.pages[0].infrastructure.includes(stack));
+    assert.equal(existsSync(join(dir, "public", "llms.txt")), false);
+    await assert.rejects(exec(process.execPath, args), /already exists/);
+  });
+}
+
+test("preserve existing policies, refuse symlinks", (t) => {
+  const dir = temp(t);
+  stage("example/public", dir);
+  const path = join(dir, "public", "robots.txt");
+  const text = "User-agent: *\nDisallow: /private/\n";
+  writeFileSync(path, text);
+  improve(dir, "https://example.org", "no-training");
+  assert.equal(readFileSync(path, "utf8"), text);
+  assert.deepEqual(improve(dir, "https://example.org"), []);
+  symlinkSync(path, join(dir, "public", "secret"));
+  assert.throws(() => stage(join(dir, "public"), temp(t)), /symlink/);
+});
+
+for (const mode of ["redirect", "fallback", "loop", "offsite"]) {
+  test("issue #4 " + mode, async (t) => {
+    let foreign = 0,
+      redirects = 0;
+    const other = await site(t, (_, res) => {
+      foreign++;
+      res.end();
+    });
+    const marker = mode === "redirect" ? "Content-Usage" : "Content-Signal";
+    const base = await site(t, (req, res) => {
+      switch (req.url) {
+        case "/":
+          res.setHeader("Server", "nginx");
+          res.setHeader("Content-Type", "text/html");
+          return res.end("<html>Home</html>");
+        case "/robots.txt":
+          return res.end(
+            "User-agent: *\n" +
+              marker +
+              ": search=yes, ai-train=no\n" +
+              (mode === "fallback" ? "Sitemap: " + base + "/maps/index.xml" : ""),
+          );
+        case "/sitemap.xml":
+          redirects++;
+          if (mode === "fallback") return res.end("<html>SPA</html>");
+          res.writeHead(301, {
+            Location: mode === "offsite" ? other : mode === "loop" ? "/sitemap.xml" : "maps/start",
+          });
+          return res.end();
+        case "/maps/start":
+          res.writeHead(308, { Location: "index.xml" });
+          return res.end();
+        case "/maps/index.xml":
+          return res.end(
+            "<sitemapindex><sitemap><loc>https://example.org/map.xml</loc></sitemap></sitemapindex>",
+          );
+        default:
+          res.writeHead(404);
+          res.end();
+      }
+    });
+    const data = await audit(base);
+    assert.deepEqual(data.pages[0].infrastructure, ["nginx"]);
+    assert.equal(data.discovery["/robots.txt"].policySource, marker.toLowerCase());
+    const need = (name) => data.level.needs.find((n) => n.name === name).ok;
+    assert.equal(need("Content use policy"), true);
+    const valid = ["redirect", "fallback"].includes(mode);
+    assert.equal(need("Sitemap"), valid);
+    if (valid) assert.equal(data.discovery["/sitemap.xml"].resolvedPath, "/maps/index.xml");
+    if (mode === "loop") assert.equal(redirects, 6);
+    assert.equal(foreign, 0);
+  });
+}
+
+test("reuse an Astro index and describe only existing same-origin services", (t) => {
+  const dir = temp(t);
+  stage("example/public", dir);
+  const file = (p) => join(dir, "public", p);
+  const xml =
+    "<sitemapindex><sitemap><loc>https://example.org/0.xml</loc></sitemap></sitemapindex>";
+  writeFileSync(file("sitemap-index.xml"), xml);
+  writeFileSync(
+    file("openapi.json"),
+    JSON.stringify({ openapi: "3.1.0", info: { title: "API" }, paths: { "/status": { get: {} } } }),
+  );
+  improve(dir, "https://example.org");
+  assert.equal(readFileSync(file("sitemap.xml"), "utf8"), xml);
+  const catalog = JSON.parse(readFileSync(file(".well-known/api-catalog")));
+  assert.equal(catalog.linkset[0]["service-desc"][0].href, "https://example.org/openapi.json");
+  assert.equal(existsSync(file(".well-known/ai-catalog.json")), false);
+  assert.doesNotMatch(readFileSync(file("robots.txt"), "utf8"), /Content-Signal/);
+});
+
+test("ambiguous HTTP hints stop before writing anything", async (t) => {
+  const directory = temp(t);
+  const origin = await site(t, (req, res) => {
+    res.setHeader("cf-ray", "example");
+    res.setHeader("server", "nginx");
+    res.end();
+  });
+  const out = join(directory, "result");
+  await assert.rejects(
+    exec(process.execPath, ["src/cli.js", origin, "--root", "example/public", "--out", out]),
+    /Stack uncertain/,
+  );
+  assert.equal(existsSync(out), false);
+});

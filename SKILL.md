@@ -50,6 +50,15 @@ Advertise only real web and API surfaces. Check the serving hostname, public MCP
 
 Read [delivery and tools](references/delivery.md) for the publishing model, content negotiation and protocol details. Keep the existing site stack. Start with one content type and one real question. Expand after verifying the answer against a canonical page. Use the same data for every channel. Keep private operations separate from public reads.
 
+## Static content sites
+
+For a public site serving files, run `audit URL --level 5 --profile content`.
+Check the Server and CF-Ray hints against the actual hosting configuration.
+Use the [static hosting guide](references/static-hosting.md) for Nginx or Apache.
+Review crawler policy with the owner, verify HTML and Markdown separately and repeat
+the same profile after changes. Report missing services separately. A content
+profile pass does not imply a full Level 5 pass.
+
 ## Reach Level 5
 
 1. Run `audit URL --level 5 --dns` and save a scan with every check on. This is the baseline. Done when both are stored with their times.

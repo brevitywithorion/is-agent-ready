@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Count wildcard robots rules for AI crawlers and distinguish wildcard, explicit and mixed groups in content audits.
+
+- Address #5 with an optional Level 5 content profile, server evidence, Apache previews and tested static hosting examples.
+
+- Fix #4 by following bounded same-origin discovery redirects, checking sitemap indexes and robots.txt sitemap hints, and reporting content policy sources.
+- Show Cloudflare and Nginx response hints. Add a source-only static preview companion that generates stack-specific changes and repeats the agent audit locally.
+
 - Add independent Rust audit categories for SEO, AEO and GEO with per-page JSON evidence and advisory findings.
 
 - Inspect JSON-LD offers, hosted Polar links and UCP/ACP discovery with `audit --commerce`.

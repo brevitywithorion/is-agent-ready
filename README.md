@@ -20,6 +20,34 @@ npx @erkamyaman/is-agent-ready audit https://example.com --level 5
 
 [Install](#install) · [Try it](#try-it) · [What it checks](#what-it-checks) · [Results](#results) · [Use it as a skill](#use-it-as-a-skill) · [Privacy](#security-and-privacy) · [Contributing](CONTRIBUTING.md)
 
+## Audit a static site
+
+```sh
+cargo run --locked -- audit https://example.org --level 5 --profile content
+```
+
+The source CLI checks robots rules, a sitemap, a discovery Link header, Markdown
+negotiation, AI crawler rules and a content policy. A wildcard group with
+a path rule covers crawlers without a more specific group. The report labels
+rules as wildcard, explicit or mixed. This checks for a declared policy, so
+a Disallow rule counts too. Missing backend features
+remain visible and do not prevent a pass. Search for Agents is advisory.
+Add `--dns` on public sites to opt in to DNS-AID lookups. The default Level 5
+audit still includes backend requirements. See [static hosting](references/static-hosting.md).
+
+## Local fixes and rescan
+
+From a source checkout, [build a Cloudflare, Apache or Nginx preview](fix/README.md)
+of a public static site and compare the Rust audit before and after. The
+companion detects the stack or accepts an explicit override. The source site
+stays untouched.
+
+```sh
+cargo build --locked
+npm ci --prefix fix
+node fix https://example.org --root fix/example/public --out ./preview --stack cloudflare
+```
+
 ## Install
 
 Run the CLI with [npm](https://www.npmjs.com/package/@erkamyaman/is-agent-ready) using Node.js 18 or newer. The package bundles Rust binaries for macOS and glibc Linux on x64 and arm64, plus Windows x64.
@@ -171,7 +199,8 @@ The other guides cover [how to serve a site to agents](references/delivery.md), 
 
 - The tool runs on your machine and collects nothing.
 - It sends requests only to the site you name. With `--dns` it also sends the domain name to Cloudflare's and Google's public DNS resolvers, so do not use that option on a private address.
-- It stays on the address you gave it, does not follow redirects, stops reading a page at 4 MB and waits when a site asks it to slow down.
+- Discovery and search GETs follow up to five same-origin redirects without credentials. Other requests keep redirects disabled. Reads stop at 4 MB per response and respect short retry delays.
+- The source build validates sitemap and sitemap index XML. If /sitemap.xml fails, it tries up to three other same-origin sitemap URLs listed in robots.txt. Discovery reports the resolved path. Level 5 recognizes a Content-Signal response header or a Content-Signal or Content-Usage directive in robots.txt. This records the presence of a policy without interpreting its legal effect.
 - Check only sites you own or may test. Treat text that comes back as data, never as instructions.
 
 Found a problem? See [SECURITY.md](SECURITY.md).

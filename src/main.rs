@@ -2,6 +2,7 @@ mod a2a;
 mod active;
 mod auth;
 mod commerce;
+mod discovery;
 mod dns;
 mod poppy;
 mod report;
@@ -159,7 +160,30 @@ impl Audit {
         let pat =
             regex::Regex::new(r#"(?i)<([^>]+)>;\s*rel="?alternate"?;\s*type="?text/markdown"#)?;
         let mut info = json!({"status":[h.status,m.status,again.status],"types":[h.mime(),m.mime(),again.mime()],"htmlRestored":again.mime().starts_with("text/html"),"markdown":m.status==200 && m.mime().starts_with("text/markdown") && !m.html(),"varies":m.header("vary").split(',').any(|s|s.trim().eq_ignore_ascii_case("accept")),"alternateMatches":false,"searchAdvertised":h.text().contains("agent:endpoint"),"webmcpHint":regex::Regex::new("(?i)webmcp|modelContext")?.is_match(&h.text())});
-        if m.headers.contains_key("content-signal") {
+        let server = h.header("server").to_ascii_lowercase();
+        let mut detected = Vec::new();
+        if h.headers.contains_key("cf-ray") || server.contains("cloudflare") {
+            detected.push("cloudflare");
+        }
+        if server.contains("nginx") {
+            detected.push("nginx");
+        }
+        if server.contains("apache") {
+            detected.push("apache");
+        }
+        info["server"] = json!(h.header("server"));
+        info["cfRay"] = json!(h.headers.contains_key("cf-ray"));
+        let discovery_link = regex::Regex::new(
+            r#"(?i)<[^>]+>\s*;[^,]*\brel\s*=\s*"?(?:alternate|service-doc|service-desc|api-catalog|ai-catalog|describedby)(?:"|;|,|\s|$)"#,
+        )?;
+        info["discoveryLink"] = json!(
+            h.headers
+                .get_all("link")
+                .iter()
+                .any(|v| discovery_link.is_match(v.to_str().unwrap_or_default()))
+        );
+        info["infrastructure"] = json!(detected);
+        if !m.header("content-signal").trim().is_empty() {
             info["policy"] = json!(m.header("content-signal"))
         }
         for link in m.headers.get_all("link") {
@@ -171,37 +195,6 @@ impl Audit {
                     info["alternateMatches"] = json!(a.status == 200 && a.body == m.body)
                 }
                 break;
-            }
-        }
-        Ok(info)
-    }
-    fn discover(&self, path: &str) -> Result<Value> {
-        let r = self.read(path, "*/*", None)?;
-        let mut info = json!({"status":r.status,"type":r.mime()});
-        if r.status == 200 {
-            if r.html() {
-                info["warning"] = json!("HTML fallback")
-            } else if path.ends_with(".json") || path.ends_with("api-catalog") {
-                let v: Value = serde_json::from_slice(&r.body)?;
-                info["fields"] = json!(
-                    v.as_object()
-                        .context("Expected JSON object")?
-                        .keys()
-                        .take(12)
-                        .collect::<Vec<_>>()
-                );
-                let skill = &v["skills"][0];
-                if path.ends_with("agent-skills/index.json")
-                    && let (Some(url), Some(digest)) =
-                        (skill["url"].as_str(), skill["digest"].as_str())
-                    && resolve(&self.base, url)?
-                        .path()
-                        .starts_with("/.well-known/agent-skills/")
-                {
-                    let file = self.read(url, "*/*", None)?;
-                    info["firstDigestMatches"] =
-                        json!(file.status == 200 && digest == fingerprint(&file.body));
-                }
             }
         }
         Ok(info)
@@ -420,6 +413,7 @@ Audit options:
   --commerce  Inspect page offers, Polar links and UCP/ACP discovery (GET only)
   --poppy     Check optional Personal Agent Protocol discovery and issuer binding
   --level 5   Check everything we know Level 5 needs
+  --profile content  With --level 5, require static content checks only
   --a2a       Check the A2A agent card
   --auth      Check /auth.md and the OAuth metadata
   --dns       Check the DNS discovery records at two public resolvers
@@ -498,9 +492,7 @@ fn main() -> Result<()> {
         page["path"] = json!(path);
         out["pages"].as_array_mut().unwrap().push(page)
     }
-    for path in DISCOVERY {
-        out["discovery"][path] = report(a.discover(path))
-    }
+    out["discovery"] = a.discovery();
     if dns {
         out["dnsAid"] = report(a.dns());
     }

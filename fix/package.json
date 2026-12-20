@@ -1,0 +1,21 @@
+{
+  "name": "agent-ready",
+  "version": "1.0.0",
+  "description": "Build and rescan a static Cloudflare or Nginx preview with the Rust CLI",
+  "scripts": {
+    "test": "node --test test/*.js"
+  },
+  "type": "module",
+  "dependencies": {
+    "miniflare": "^4.20260730.0",
+    "turndown": "^7.2.5"
+  },
+  "private": true,
+  "bin": {
+    "agent-ready": "src/cli.js"
+  },
+  "engines": {
+    "node": ">=22.15"
+  },
+  "main": "src/cli.js"
+}
