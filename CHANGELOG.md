@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Inspect JSON-LD offers, hosted Polar links and UCP REST catalog discovery with `audit --commerce`.
+- Inspect JSON-LD offers, hosted Polar links and UCP/ACP discovery with `audit --commerce`.
 
 - Check Poppy manifests and same-origin OAuth issuer binding with `audit --poppy`.
 

@@ -413,7 +413,7 @@ It ends with exit code 1 when something is wrong, or when --level 5 finds a gap.
 With none of --a2a, --auth, --commerce, --poppy, --dns and --level it reads pages, the agent card, Poppy and sign-up metadata.
 
 Audit options:
-  --commerce  Inspect page offers, Polar links and UCP catalog discovery (GET only)
+  --commerce  Inspect page offers, Polar links and UCP/ACP discovery (GET only)
   --poppy     Check optional Personal Agent Protocol discovery and issuer binding
   --level 5   Check everything we know Level 5 needs
   --a2a       Check the A2A agent card

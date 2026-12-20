@@ -288,6 +288,16 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
             ),
         );
     }
+    if let Some(status) = commerce["acpStatus"].as_u64() {
+        if status == 200 {
+            add(
+                Mark::Fine,
+                format!("ACP advertised services {}", commerce["acp"]["services"]),
+            );
+        } else {
+            add(Mark::Missing, "ACP discovery (optional)".into());
+        }
+    }
     if let Some(search) = commerce["catalogSearchRest"].as_bool() {
         add(
             if search { Mark::Fine } else { Mark::Missing },

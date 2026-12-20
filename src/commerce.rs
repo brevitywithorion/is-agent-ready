@@ -92,6 +92,57 @@ fn catalog(doc: &Value) -> Result<bool> {
     Ok(true)
 }
 
+fn acp(doc: &Value) -> Result<Value> {
+    let protocol = &doc["protocol"];
+    ensure!(protocol["name"] == "acp", "Expected ACP protocol name");
+    let versions = protocol["supported_versions"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Missing ACP versions"))?;
+    let mut last = "";
+    for v in versions {
+        let date = v.as_str().unwrap_or_default();
+        ensure!(
+            date.len() == 10
+                && chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok()
+                && date > last,
+            "Invalid ACP version sequence"
+        );
+        last = date;
+    }
+    ensure!(
+        !last.is_empty() && protocol["version"] == last,
+        "Expected current ACP version last"
+    );
+    ensure!(
+        secure(&doc["api_base_url"]).is_some_and(|u| u.query().is_none()),
+        "Expected HTTPS ACP base without credentials, query or fragment"
+    );
+    for (field, allowed) in [
+        (&doc["transports"], &["rest", "mcp"][..]),
+        (
+            &doc["capabilities"]["services"],
+            &["carts", "checkout", "orders", "delegate_payment"][..],
+        ),
+    ] {
+        let entries = field
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("Missing ACP transports or services"))?;
+        ensure!(
+            !entries.is_empty()
+                && entries.len() <= allowed.len()
+                && entries
+                    .iter()
+                    .enumerate()
+                    .all(|(i, x)| x.as_str().is_some_and(|s| allowed.contains(&s))
+                        && !entries[..i].contains(x)),
+            "Invalid ACP transports or services"
+        );
+    }
+    Ok(
+        json!({"version":last,"services":doc["capabilities"]["services"],"transports":doc["transports"]}),
+    )
+}
+
 impl Audit {
     pub(super) fn commerce(&self, paths: &[String]) -> Result<Value> {
         let mut pages = Vec::new();
@@ -120,8 +171,25 @@ impl Audit {
             }
             status => anyhow::bail!("UCP discovery returned HTTP {status}"),
         };
+        let response = self.read("/.well-known/acp.json", "application/json", None)?;
+        let profile = match response.status {
+            404 | 410 => Value::Null,
+            200 => {
+                ensure!(
+                    response
+                        .mime()
+                        .split(';')
+                        .next()
+                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json")),
+                    "ACP discovery expected JSON"
+                );
+                found = true;
+                acp(&serde_json::from_slice(&response.body)?)?
+            }
+            status => anyhow::bail!("ACP discovery returned HTTP {status}"),
+        };
         Ok(
-            json!({"pages":pages,"ucpStatus":r.status,"catalogSearchRest":search,"found":found,"ok":true,"issues":[]}),
+            json!({"acpStatus":response.status,"acp":profile,"pages":pages,"ucpStatus":r.status,"catalogSearchRest":search,"found":found,"ok":true,"issues":[]}),
         )
     }
 }
@@ -129,6 +197,25 @@ impl Audit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn acp_discovery() {
+        let original = json!({"protocol":{"name":"acp","version":"2026-04-17","supported_versions":["2026-04-17"]},"api_base_url":"https://example.org/acp","transports":["rest"],"capabilities":{"services":["carts","checkout"]}});
+        assert_eq!(acp(&original).unwrap()["services"][0], "carts");
+        for (pointer, value) in [
+            ("/protocol/version", json!("2025-01-01")),
+            (
+                "/protocol/supported_versions",
+                json!(["2026-04-17", "2026-04-17"]),
+            ),
+            ("/transports", json!([])),
+            ("/capabilities/services", json!(["bad"])),
+            ("/api_base_url", json!("http://example.org")),
+        ] {
+            let mut doc = original.clone();
+            *doc.pointer_mut(pointer).unwrap() = value;
+            assert!(acp(&doc).is_err());
+        }
+    }
     #[test]
     fn only_hosted_links() {
         let items=offers(r#"<SCRIPT type='application/ld+json'>{"@graph":[{"@type":"Offer","url":"https://buy.polar.sh/polar_cl_123"},{"@type":"Offer","url":"https://buy.polar.sh.example/polar_cl_123"}]}</SCRIPT>"#).unwrap();

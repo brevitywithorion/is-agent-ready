@@ -13,7 +13,7 @@ For refreshes and recurring checks, follow the [refresh workflow](references/ref
 
 ## Commerce
 
-From the source checkout, use `cargo run --locked -- audit https://example.com/pricing --commerce --json`. Compare each page’s offers, currency, billing duration and hosted link count with the live public catalog and authorized merchant records. Verify free, recurring, promotional and quote-only terms separately. Keep paid resources behind entitlement checks. Never open payment links or create a checkout during a discovery audit. Report UCP REST discovery separately from runtime tests and payment capabilities. Record changes during refreshes.
+From the source checkout, use `cargo run --locked -- audit https://example.com/pricing --commerce --json`. Compare each page’s offers, currency, billing duration and hosted link count with the live public catalog and authorized merchant records. Verify free, recurring, promotional and quote-only terms separately. Keep paid resources behind entitlement checks. Never open payment links or create a checkout during a discovery audit. Inspect ACP version order, HTTPS base URL, transports and advertised services. Treat an escalation to hosted checkout as a buyer handoff, never proof of payment. Report ACP and UCP REST discovery separately from runtime tests and payment capabilities. Record changes during refreshes.
 
 ## Audit
 
