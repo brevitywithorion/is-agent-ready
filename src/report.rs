@@ -335,10 +335,15 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
                     format!("{path} does not link to its Markdown"),
                 )
             }
-            (_, true) if page["alternateMatches"] != true => add(
-                Mark::Wrong,
-                format!("{path}: the linked Markdown differs from the negotiated one"),
-            ),
+            (_, true) if page["alternateMatches"] != true => {
+                let message = match page["alternateNotFollowed"].as_str() {
+                    Some(reason) => {
+                        format!("{path}: the linked Markdown redirect was not followed ({reason})")
+                    }
+                    None => format!("{path}: the linked Markdown differs from the negotiated one"),
+                };
+                add(Mark::Wrong, message);
+            }
             (_, true) => add(Mark::Fine, format!("{path} is available as Markdown")),
             _ => add(Mark::Missing, format!("{path} has no Markdown version")),
         }
@@ -776,6 +781,25 @@ mod tests {
             text.contains("still needs")
                 && text.contains("auth.md")
                 && !text.contains("A2A agent card")
+        );
+    }
+    #[test]
+    fn unfollowed_alternate_redirect_reason_is_reported() {
+        let out = json!({
+            "pages": [{
+                "path": "/",
+                "markdown": true,
+                "alternate": "/file.md",
+                "alternateMatches": false,
+                "alternateNotFollowed": "Too many redirects"
+            }],
+            "discovery": {}
+        });
+        let findings = rows(&out);
+        assert!(
+            findings.iter().any(|(mark, text)| *mark == Mark::Wrong
+                && text.contains("redirect was not followed (Too many redirects)")),
+            "{findings:?}"
         );
     }
 }

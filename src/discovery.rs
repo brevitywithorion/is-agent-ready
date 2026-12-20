@@ -1,16 +1,20 @@
 use super::*;
 
 /// Where a request ended after its redirects.
-struct Followed {
-    url: Url,
-    reply: Reply,
-    hops: Vec<Url>,
+pub(super) struct Followed {
+    pub(super) url: Url,
+    pub(super) reply: Reply,
+    pub(super) hops: Vec<Url>,
     /// Why the last redirect was not followed.
-    stop: Option<String>,
+    pub(super) stop: Option<String>,
 }
 /// Follows up to five redirects on the origin of `base`. A redirect to another origin,
 /// without a location or beyond the fifth is kept as the reply and not followed.
-fn follow(base: &Url, path: &str, mut get: impl FnMut(&Url) -> Result<Reply>) -> Result<Followed> {
+pub(super) fn follow(
+    base: &Url,
+    path: &str,
+    mut get: impl FnMut(&Url) -> Result<Reply>,
+) -> Result<Followed> {
     let mut url = resolve(base, path)?;
     url.set_fragment(None);
     let mut hops = Vec::new();
