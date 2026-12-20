@@ -20,6 +20,48 @@ npx @erkamyaman/is-agent-ready audit https://example.com --level 5
 
 [Install](#install) · [Try it](#try-it) · [What it checks](#what-it-checks) · [Results](#results) · [Use it as a skill](#use-it-as-a-skill) · [Privacy](#security-and-privacy) · [Contributing](CONTRIBUTING.md)
 
+## Compare AI citations before and after a change
+
+Does an answer mention your project but link to GitHub instead of your site? The source CLI tracks brand mentions and direct citations separately for branded and unbranded prompts. These measurements do not change the readiness score.
+
+Try the offline example first. The two example snapshots use fictional data.
+
+```sh
+cargo build --locked
+target/debug/is-agent-ready citations report examples/citations/after.json --before examples/citations/before.json
+```
+
+In this example, one engine starts citing the site for an unbranded question. The other times out. Only the first engine contributes to the change.
+
+### Collect a baseline
+
+Review [the Rust Anything plan](examples/citations/rust-anything.json) first. It makes up to ten billable requests per run. Set `OPENAI_API_KEY` and `PERPLEXITY_API_KEY` in your environment, or remove engines you do not use. Use supported model IDs and public prompts. Only `citations collect` sends prompts to providers. Each request contains one prompt and no prior answers. The CLI never adds the domain or aliases to the prompt.
+
+```sh
+mkdir -p "$HOME/.local/state/is-agent-ready/citations"
+runs="$HOME/.local/state/is-agent-ready/citations"
+plan=examples/citations/rust-anything.json
+target/debug/is-agent-ready citations collect "$plan" --out "$runs/before.json"
+# After the change, repeat with the same plan and a fresh output path.
+target/debug/is-agent-ready citations collect "$plan" --out "$runs/after.json"
+target/debug/is-agent-ready citations report "$runs/after.json" --before "$runs/before.json"
+```
+
+The collector reads URL annotations from OpenAI Responses web search and the citations array from Perplexity Sonar. API results can differ from consumer apps. Missing keys, missing citation metadata, incomplete answers and failed requests produce unavailable rows. If every row fails, the command saves the failures and exits nonzero. Existing files are never overwritten. Snapshots contain prompts, answer text and full citation URLs. Keep them private and outside Git.
+
+### Import other engines
+
+Use the same [snapshot format](examples/citations/before.json) for exported or manually verified answers from Claude, Gemini, Copilot, ChatGPT or other engines. Run `citations report FILE.json` with no credentials. Use distinct engine names for apps and APIs. Record the UTC timestamp and exact prompts. Label prompts that name your brand `branded` and discovery questions `unbranded`. Include spelling variants in `aliases`. The CLI rejects unbranded prompts that contain a configured alias.
+
+For a completed answer, copy the engine's cited URLs into `citations`. Use an empty array for a verified zero, and `"status":"unavailable","reason":"timeout"` for a failed lookup. Never infer linked sources from text alone. Keep one result per engine, model and prompt per file.
+
+### Read the JSON report
+
+- `summary` contains each prompt category by engine and model. A null `scope` pools all responses in that category. `citationRate` is the fraction of available answers citing your domain or a subdomain, counted once per answer. No observations yields null.
+- `mentioned` matches configured aliases in answer text, ignoring case. A mention may be critical or incidental. `mentionedWithoutLink` counts mentions without a site citation. `results` shows direct URLs without queries or fragments and other cited domains.
+- `paired` compares only successful answers with matching engine, model, category and exact prompt. Changed or missing observations are unpaired. The domain and alias list must match. Compare the paired percentage-point change alongside the sample size.
+- Repeat at consistent intervals and keep the same search settings. A citation does not establish a click, sale, ranking or causal effect. Measure referrals and paid conversions separately.
+
 ## Can an agent finish a task?
 
 A Markdown response can be valid and say only `# Merhaba`. Test a different question with the source CLI. Can an agent navigate from the homepage to the price of a specific plan and quote the evidence?
@@ -225,7 +267,7 @@ The other guides cover [how to serve a site to agents](references/delivery.md), 
 
 ## Security and privacy
 
-- The tool runs on your machine and collects nothing.
+- The CLI runs locally. Only explicit `citations collect` runs send prompts to configured OpenAI or Perplexity APIs and save the answers. The offline report never opens citation URLs.
 - With `task --ollama`, the CLI sends the question and extracted page content to the Ollama service on `127.0.0.1:11434`. Choose a local model for private data. Interactive clients see the same data.
 - Ordinary audit requests go to the site you name. With `--dns` it also sends the domain name to Cloudflare's and Google's public DNS resolvers, so do not use that option on a private address.
 - Discovery and search GETs follow up to five same-origin redirects without credentials. Other requests keep redirects disabled. Reads stop at 4 MB per response and respect short retry delays.

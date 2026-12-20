@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Track branded and unbranded AI citations across engines. Compare matched snapshots offline or collect answers through OpenAI and Perplexity with your own API keys.
+
 - Test whether an interactive agent or an Ollama model can find a fact and quote its source with the opt-in `task` command.
 
 - Static previews respect HTML and Markdown quality weights, verify public skill links locally and fail on blocking audit errors. Discovery retains sitemap queries and validates sign-up declarations and Poppy issuer selection.
