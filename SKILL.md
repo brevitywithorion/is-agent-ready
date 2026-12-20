@@ -1,11 +1,17 @@
 ---
 name: is-agent-ready
-description: Audit, implement and verify agent-friendly websites. Use for Markdown negotiation, search for agents, llms.txt, public MCP and WebMCP tools, commerce discovery, Polar and UCP, Poppy personal agent discovery, A2A agents and Agent Cards, agent sign-up with auth.md and OAuth, DNS-AID, Level 5, skill discovery, content freshness, daily or weekly refreshes, changes since the last run, and deployment checks. Use for agent-readiness assessments or site changes, not ordinary SEO or local coding-agent setup.
+description: Audit, implement and verify agent-friendly websites. Use for technical SEO, answer engine optimization (AEO), generative engine optimization (GEO), Markdown negotiation, search for agents, llms.txt, public MCP and WebMCP tools, commerce discovery, Polar and UCP, Poppy personal agent discovery, A2A agents and Agent Cards, agent sign-up with auth.md and OAuth, DNS-AID, Level 5, skill discovery, content freshness, daily or weekly refreshes, changes since the last run, and deployment checks. Use for public website audits and agent-readiness changes.
 ---
 
 # Is Agent Ready
 
 Identify the target site, its publishing process and the questions real visitors ask. Distinguish an audit from authorization to edit, publish or change DNS. Keep site-specific audit results and credentials out of public skill files. A site's public reading skill should only describe its own public interface.
+
+## Search and answer visibility
+
+Use the is-agent-ready source checkout. Run `cargo run --locked -- audit https://example.com /pricing --seo --aeo --geo --json` with public paths appropriate to the site. Use individual flags for a narrower check. Compare the same final URLs at each refresh. Confirm redirects and distinguish unknown results from absent features.
+
+Review crawl and indexing directives separately from answer extraction. Read the lead paragraph against the question a visitor would ask. Check attribution, dated evidence and primary source links by hand. Check prices and time-sensitive claims against the authoritative source. Report page-specific changes. Never infer indexing, actual citations or a proprietary score from these signals. Keep optional commerce and agent readiness separate from these categories.
 
 ## Repeat visits
 

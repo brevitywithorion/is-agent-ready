@@ -81,6 +81,24 @@ missing  Agent sign-up
 
 `missing` is not a mistake, `wrong` is. Add `--a2a`, `--auth` or `--dns` to check one part, and `--json` for a script. The exit code is 1 when something is wrong, or when `--level 5` finds a gap.
 
+## SEO, AEO and GEO
+
+Use the Rust source checkout for these optional categories. Run one flag or combine them. The homepage and additional paths share one set of HTML reads.
+
+```sh
+cargo run --locked -- audit https://example.com /pricing --seo --aeo --geo --json
+```
+
+| Category | What to look for |
+| --- | --- |
+| `--seo` | Page title, description, H1, canonical URL, Googlebot rules and noindex, sitemap membership and missing image alt attributes |
+| `--aeo` | Search crawler rules, Google snippet restrictions, first paragraph with at least five words, JSON-LD types and parse errors |
+| `--geo` | Attribution and date fields in JSON-LD, machine-readable time elements and linked external domains |
+
+The checker reads server HTML, follows up to five same-origin redirects and samples one sitemap. A sitemap index or unavailable data leaves membership unknown. Use explicit public paths without query parameters. Scripts are never executed. A paragraph is a candidate answer, and a link is a candidate source. Review both in context.
+
+`review` flags an observation for human judgment. It does not fail the run. Failed page reads do. These checks do not measure search position, actual AI citations or page speed, and they do not change the Level 5 test.
+
 ## What it checks
 
 | Question | Checked by |

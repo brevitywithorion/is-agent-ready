@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add independent Rust audit categories for SEO, AEO and GEO with per-page JSON evidence and advisory findings.
+
 - Inspect JSON-LD offers, hosted Polar links and UCP/ACP discovery with `audit --commerce`.
 
 - Check Poppy manifests and same-origin OAuth issuer binding with `audit --poppy`.

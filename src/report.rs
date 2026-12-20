@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 struct Plan {
     target: Url,
     paths: Vec<String>,
+    categories: Vec<&'static str>,
     pages: bool,
     a2a: bool,
     auth: bool,
@@ -25,6 +26,7 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
     let mut p = Plan {
         paths: vec!["/".into()],
         target,
+        categories: vec![],
         pages: false,
         a2a: false,
         auth: false,
@@ -42,6 +44,9 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
     }
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--seo" => p.categories.push("seo"),
+            "--aeo" => p.categories.push("aeo"),
+            "--geo" => p.categories.push("geo"),
             "--a2a" => p.a2a = true,
             "--commerce" => p.commerce = true,
             "--poppy" => p.poppy = true,
@@ -71,11 +76,13 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
         p.a2a = true;
         p.auth = true;
     }
-    if p.level || !(p.a2a || p.auth || p.poppy || p.commerce || p.dns) {
+    if p.level || p.categories.is_empty() && !(p.a2a || p.auth || p.poppy || p.commerce || p.dns) {
         p.poppy = true;
         (p.pages, p.a2a, p.auth) = (true, true, true);
     }
-    p.pages |= !p.commerce && p.paths.len() > 1;
+    p.categories.sort_unstable();
+    p.categories.dedup();
+    p.pages |= p.categories.is_empty() && !p.commerce && p.paths.len() > 1;
     Ok(p)
 }
 
@@ -100,6 +107,9 @@ fn audit(a: &Audit, p: &Plan) -> Value {
         "checked": chrono::Utc::now().to_rfc3339(),
         "ok": false,
     });
+    if !p.categories.is_empty() {
+        a.search(&p.paths, &p.categories, &mut out);
+    }
     if p.pages {
         out["pages"] = p
             .paths
@@ -183,11 +193,59 @@ enum Mark {
     Fine,
     Missing,
     Wrong,
+    Review,
 }
 
 fn rows(out: &Value) -> Vec<(Mark, String)> {
     let mut all = Vec::new();
     let mut add = |mark, text: String| all.push((mark, text));
+    for name in ["seo", "aeo", "geo"] {
+        for item in out[name].as_array().into_iter().flatten() {
+            let label = format!(
+                "{} {}",
+                name.to_uppercase(),
+                item["url"]
+                    .as_str()
+                    .or(item["path"].as_str())
+                    .unwrap_or_default()
+            );
+            if let Some(err) = item["error"].as_str() {
+                add(Mark::Wrong, format!("{label} {err}"));
+                continue;
+            }
+            let details = match name {
+                "seo" => format!(
+                    "title {}, Googlebot allowed {}, sitemap listed {}",
+                    item["title"], item["googlebotAllowed"], item["sitemapListed"]
+                ),
+                "aeo" => format!(
+                    "{} paragraphs, JSON-LD {}",
+                    item["paragraphs"], item["schemaTypes"]
+                ),
+                _ => format!(
+                    "attribution and dates {}, {} external domains",
+                    item["structuredFields"],
+                    item["externalDomains"].as_array().map_or(0, Vec::len)
+                ),
+            };
+            let review = item["review"].as_array().unwrap();
+            if review.is_empty() {
+                add(Mark::Fine, format!("{label} {details}"))
+            } else {
+                add(
+                    Mark::Review,
+                    format!(
+                        "{label} {details} — {}",
+                        review
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                )
+            }
+        }
+    }
     for page in out["pages"].as_array().into_iter().flatten() {
         let path = page["path"].as_str().unwrap_or_default();
         match (&page["error"], page["markdown"] == true) {
@@ -325,6 +383,7 @@ fn words(out: &Value) -> String {
     let mut text = format!("{}\n\n", out["base"].as_str().unwrap_or_default());
     for (mark, row) in rows(out) {
         let mark = match mark {
+            Mark::Review => "review ",
             Mark::Fine => "ok     ",
             Mark::Missing => "missing",
             Mark::Wrong => "wrong  ",
@@ -356,6 +415,13 @@ mod tests {
     fn plain_audit_reads_everything_but_dns() {
         let p = ask("https://example.com").unwrap();
         assert!(p.pages && p.a2a && p.auth && p.poppy && !p.dns && !p.active && !p.json);
+    }
+    #[test]
+    fn search_only() {
+        let p = ask("https://example.com/tr --seo --geo --aeo --seo").unwrap();
+        assert_eq!(p.categories, ["aeo", "geo", "seo"]);
+        assert!(!p.pages && !p.auth && !p.active && !p.a2a);
+        assert_eq!(p.paths, ["/", "/tr"]);
     }
     #[test]
     fn one_part_at_a_time() {

@@ -5,6 +5,7 @@ mod commerce;
 mod dns;
 mod poppy;
 mod report;
+mod search;
 mod spec;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -410,9 +411,12 @@ Options:
 
 An audit only reads, and prints a short list of what is fine, missing or wrong.
 It ends with exit code 1 when something is wrong, or when --level 5 finds a gap.
-With none of --a2a, --auth, --commerce, --poppy, --dns and --level it reads pages, the agent card, Poppy and sign-up metadata.
+With no category selected it reads pages, the agent card, Poppy and sign-up metadata.
 
 Audit options:
+  --seo       Check titles, canonical URLs, indexing directives and sitemap entries
+  --aeo       Check answer passages, JSON-LD and answer crawler rules
+  --geo       Inspect attribution, freshness and external link signals
   --commerce  Inspect page offers, Polar links and UCP/ACP discovery (GET only)
   --poppy     Check optional Personal Agent Protocol discovery and issuer binding
   --level 5   Check everything we know Level 5 needs
