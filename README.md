@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/assets/banner.svg" width="1280" alt="Is Agent Ready. Check what an AI agent finds on your website. Pixel art of a small robot in a boat at night, in the light of a lighthouse. Van Gogh avatar beside @erkamyaman.">
+  <img src="docs/assets/banner.svg" width="1280" alt="Is Agent Ready. Make your website agent-ready. Pixel art of a small robot in a boat at night, in the light of a lighthouse. Van Gogh avatar beside @erkamyaman.">
 </h1>
 
 <p align="center">

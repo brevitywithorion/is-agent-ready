@@ -2,7 +2,7 @@
 name = "is-agent-ready"
 version = "1.0.0"
 edition = "2024"
-description = "Check whether a website is ready for AI agents, from the command line"
+description = "Make your website agent-ready, from the command line"
 license = "MIT"
 repository = "https://github.com/erkamyaman/is-agent-ready"
 readme = "README.md"
