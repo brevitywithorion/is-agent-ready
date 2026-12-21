@@ -20,9 +20,29 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{io::Read, time::Duration};
+use std::{
+    io::{ErrorKind, Read},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
 
 const LIMIT: u64 = 4_000_000;
+const BODY_TIME: Duration = Duration::from_secs(20);
+const PAUSE_BUDGET: u64 = 120;
+static PAUSED: AtomicU64 = AtomicU64::new(0);
+static SLOW: AtomicBool = AtomicBool::new(false);
+#[derive(Debug)]
+struct TooSlow;
+impl std::fmt::Display for TooSlow {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(
+            f,
+            "The body was still arriving after {} s, so the read was stopped",
+            BODY_TIME.as_secs()
+        )
+    }
+}
+impl std::error::Error for TooSlow {}
 const DISCOVERY: [&str; 10] = [
     "/robots.txt",
     "/sitemap.xml",
@@ -136,9 +156,24 @@ fn fingerprint(body: &[u8]) -> String {
     format!("sha256:{hex}")
 }
 fn bounded(reader: impl Read) -> Result<Vec<u8>> {
+    bounded_until(reader, Instant::now() + BODY_TIME)
+}
+fn bounded_until(mut reader: impl Read, end: Instant) -> Result<Vec<u8>> {
     let mut body = Vec::new();
-    reader.take(LIMIT + 1).read_to_end(&mut body)?;
-    ensure!(body.len() as u64 <= LIMIT, "Over 4MB scan limit");
+    let mut chunk = [0; 16 * 1024];
+    loop {
+        if Instant::now() >= end {
+            return Err(TooSlow.into());
+        }
+        let n = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
+        body.extend_from_slice(&chunk[..n]);
+        ensure!(body.len() as u64 <= LIMIT, "Over 4MB scan limit");
+    }
     Ok(body)
 }
 impl Audit {
@@ -171,6 +206,10 @@ impl Audit {
     }
     /// Sends a request. When the site asks for a pause of up to a minute, waits and tries again.
     fn send(&self, req: RequestBuilder) -> Result<Reply> {
+        ensure!(
+            !SLOW.load(Ordering::Relaxed),
+            "Skipped, because an earlier answer from the site was too slow"
+        );
         for _ in 0..3 {
             let again = req.try_clone().context("The request cannot be repeated")?;
             let r = again.send()?;
@@ -179,12 +218,20 @@ impl Audit {
                     status: r.status().as_u16(),
                     version: r.version(),
                     headers: r.headers().clone(),
-                    body: bounded(r)?,
+                    body: bounded(r).inspect_err(|e| {
+                        if e.is::<TooSlow>() {
+                            SLOW.store(true, Ordering::Relaxed)
+                        }
+                    })?,
                 });
             }
             let Some(pause) = pause(r.headers()) else {
                 break;
             };
+            if PAUSED.fetch_add(pause.as_secs(), Ordering::Relaxed) + pause.as_secs() > PAUSE_BUDGET
+            {
+                break;
+            }
             std::thread::sleep(pause);
         }
         bail!("the site answers 429, too many requests. Try again later")
@@ -721,6 +768,16 @@ mod tests {
     #[test]
     fn body_limit() {
         assert!(bounded(std::io::repeat(1).take(LIMIT)).is_ok());
-        assert!(bounded(std::io::repeat(1)).is_err())
+        assert!(bounded(std::io::repeat(1)).is_err());
+        struct Drip;
+        impl Read for Drip {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(20));
+                buf[0] = b'a';
+                Ok(1)
+            }
+        }
+        let end = Instant::now() + Duration::from_millis(100);
+        assert!(bounded_until(Drip, end).is_err());
     }
 }

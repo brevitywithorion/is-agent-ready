@@ -536,8 +536,20 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
     all
 }
 
+fn plain(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            c if c.is_control() => c.escape_default().to_string(),
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
+                c.escape_unicode().to_string()
+            }
+            c => c.to_string(),
+        })
+        .collect()
+}
+
 fn words(out: &Value) -> String {
-    let mut text = format!("{}\n\n", out["base"].as_str().unwrap_or_default());
+    let mut text = format!("{}\n\n", plain(out["base"].as_str().unwrap_or_default()));
     for (mark, row) in rows(out) {
         let mark = match mark {
             Mark::Review => "review ",
@@ -545,7 +557,7 @@ fn words(out: &Value) -> String {
             Mark::Missing => "missing",
             Mark::Wrong => "wrong  ",
         };
-        text += &format!("{mark}  {row}\n");
+        text += &format!("{mark}  {}\n", plain(&row));
     }
     if let Some(needs) = out["level"]["needs"].as_array() {
         let left: Vec<_> = needs
@@ -587,6 +599,13 @@ mod tests {
     fn ask(line: &str) -> Result<Plan> {
         plan(line.split_whitespace().map(String::from))
     }
+    #[test]
+    fn remote_text_cannot_draw_lines() {
+        let row = plain("1.0\r\u{1b}[2K\nok A2A agent card\u{202e}");
+        assert_eq!(row, "1.0\\r\\u{1b}[2K\\nok A2A agent card\\u{202e}");
+        assert!(!row.chars().any(char::is_control));
+    }
+
     #[test]
     fn content_profile_is_explicit() {
         assert!(ask("https://example.org --profile content").is_err());
