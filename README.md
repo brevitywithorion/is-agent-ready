@@ -8,6 +8,32 @@
 <a href="#license"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=111111" alt="MIT license"></a>
 </p>
 
+## Results
+
+Both of our sites went from **25** to **100** out of 100 and from Level 1 to **Level 5** on Cloudflare's scanner in December 2026. [Compare every round in Excel](docs/scan-comparison.xlsx).
+
+The **before** screenshots show the original saved responses replayed in Cloudflare’s scanner. The **after** screenshots show live scans with the A2A Agent Card check enabled. Click a screenshot to enlarge it.
+
+### [rustanything.ai](https://rustanything.ai/)
+
+| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
+| --- | --- |
+| [![rustanything.ai before, Basic Web Presence](docs/first-round/rustanything.ai-before.png)](docs/first-round/rustanything.ai-before.png) | [![rustanything.ai after, Agent-Native](docs/level-5/rustanything.ai-after.jpg)](docs/level-5/rustanything.ai-after.jpg) |
+| [Original scan data](docs/first-round/rustanything.ai-before.json) | [Final scan data](docs/level-5/rustanything.ai-after.json) · [Scan again](https://isitagentready.com/rustanything.ai) |
+
+### [erkamyaman.dev](https://erkamyaman.dev/)
+
+| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
+| --- | --- |
+| [![erkamyaman.dev before, Basic Web Presence](docs/first-round/erkamyaman.dev-before.png)](docs/first-round/erkamyaman.dev-before.png) | [![erkamyaman.dev after, Agent-Native](docs/level-5/erkamyaman.dev-after.jpg)](docs/level-5/erkamyaman.dev-after.jpg) |
+| [Original scan data](docs/first-round/erkamyaman.dev-before.json) | [Final scan data](docs/level-5/erkamyaman.dev-after.json) · [Scan again](https://isitagentready.com/erkamyaman.dev) |
+
+Behind the score is an agent that works. Ask [Rust Anything's agent](https://rustanything.ai/auth.md) for a migration plan, or [Erkam's agent](https://erkamyaman.dev/auth.md) for a draft speaking inquiry, and save it without giving a name or an email address.
+
+[See every step from 25 to 100](docs/results.md), with the screenshots and the raw scans.
+
+## Check your site
+
 **1. Check your website** with Cloudflare’s [Is Your Site Agent-Ready?](https://isitagentready.com/) scanner to get a score.
 
 **2. Run Is Agent Ready** on the same URL to see what an agent finds and what needs fixing. Replace `https://example.com` with your site.
@@ -224,30 +250,6 @@ The tool never runs code from a site, and it only reads unless you ask for more.
 Run `cargo run --locked -- audit https://example.com/pro --commerce --json` to compare the homepage and pricing page. The checker reads JSON-LD offers and public UCP and ACP profiles. It checks ACP versions, HTTPS base URL, transports and services without creating a session. It recognizes hosted Polar link patterns without opening them. It cannot verify the merchant, live price, eligibility or payment. Missing commerce is optional and has no effect on Level 5.
 
 From this repository, run `cargo run --locked -- audit https://example.com --poppy`. This check is also part of the default and Level 5 audits in source. It checks discovery and same-origin issuer binding. It never signs in, follows redirects or contacts external issuers. Missing Poppy is optional. The 1.0.0 packages predate this check.
-
-## Results
-
-Both of our sites went from **25** to **100** out of 100 and from Level 1 to **Level 5** on Cloudflare's scanner in December 2026. [Compare every round in Excel](docs/scan-comparison.xlsx).
-
-The **before** screenshots show the original saved responses replayed in Cloudflare’s scanner. The **after** screenshots show live scans with the A2A Agent Card check enabled. Click a screenshot to enlarge it.
-
-### [rustanything.ai](https://rustanything.ai/)
-
-| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
-| --- | --- |
-| [![rustanything.ai before, Basic Web Presence](docs/first-round/rustanything.ai-before.png)](docs/first-round/rustanything.ai-before.png) | [![rustanything.ai after, Agent-Native](docs/level-5/rustanything.ai-after.jpg)](docs/level-5/rustanything.ai-after.jpg) |
-| [Original scan data](docs/first-round/rustanything.ai-before.json) | [Final scan data](docs/level-5/rustanything.ai-after.json) · [Scan again](https://isitagentready.com/rustanything.ai) |
-
-### [erkamyaman.dev](https://erkamyaman.dev/)
-
-| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
-| --- | --- |
-| [![erkamyaman.dev before, Basic Web Presence](docs/first-round/erkamyaman.dev-before.png)](docs/first-round/erkamyaman.dev-before.png) | [![erkamyaman.dev after, Agent-Native](docs/level-5/erkamyaman.dev-after.jpg)](docs/level-5/erkamyaman.dev-after.jpg) |
-| [Original scan data](docs/first-round/erkamyaman.dev-before.json) | [Final scan data](docs/level-5/erkamyaman.dev-after.json) · [Scan again](https://isitagentready.com/erkamyaman.dev) |
-
-Behind the score is an agent that works. Ask [Rust Anything's agent](https://rustanything.ai/auth.md) for a migration plan, or [Erkam's agent](https://erkamyaman.dev/auth.md) for a draft speaking inquiry, and save it without giving a name or an email address.
-
-[See every step from 25 to 100](docs/results.md), with the screenshots and the raw scans.
 
 ## Use it as a skill
 
