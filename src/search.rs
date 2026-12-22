@@ -319,10 +319,7 @@ impl Audit {
         for path in paths {
             let result = self.follow_get(path, "text/html");
             let mut data = match result {
-                Ok((url, r, hops))
-                    if r.status == 200
-                        && r.mime().to_ascii_lowercase().starts_with("text/html") =>
-                {
+                Ok((url, r, hops)) if r.status == 200 && r.is_media_type("text/html") => {
                     let tags = r
                         .headers
                         .get_all("x-robots-tag")

@@ -109,14 +109,14 @@ impl Reply {
             .flat_map(|v| v.split(','))
             .any(|s| s.trim().eq_ignore_ascii_case("accept"))
     }
+    fn media_type(&self) -> &str {
+        self.mime().split(';').next().unwrap_or_default().trim()
+    }
+    fn is_media_type(&self, expected: &str) -> bool {
+        self.media_type().eq_ignore_ascii_case(expected)
+    }
     fn json_type(&self) -> bool {
-        let mime = self
-            .mime()
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
+        let mime = self.media_type().to_ascii_lowercase();
         mime.ends_with("/json") || mime.ends_with("+json")
     }
     fn claims_json(&self) -> bool {
@@ -242,7 +242,7 @@ impl Audit {
         let again = self.read(path, "text/html,text/markdown;q=0", None)?;
         let pat =
             regex::Regex::new(r#"(?i)<([^>]+)>;\s*rel="?alternate"?;\s*type="?text/markdown"#)?;
-        let mut info = json!({"status":[h.status,m.status,again.status],"types":[h.mime(),m.mime(),again.mime()],"htmlRestored":again.mime().starts_with("text/html"),"markdown":m.status==200 && m.mime().starts_with("text/markdown") && !m.html(),"varies":m.varies_by_accept(),"htmlVaries":h.varies_by_accept() && again.varies_by_accept(),"alternateMatches":false,"searchAdvertised":h.text().contains("agent:endpoint"),"webmcpHint":regex::Regex::new("(?i)webmcp|modelContext")?.is_match(&h.text())});
+        let mut info = json!({"status":[h.status,m.status,again.status],"types":[h.mime(),m.mime(),again.mime()],"htmlRestored":again.is_media_type("text/html"),"markdown":m.status==200 && m.is_media_type("text/markdown") && !m.html(),"varies":m.varies_by_accept(),"htmlVaries":h.varies_by_accept() && again.varies_by_accept(),"alternateMatches":false,"searchAdvertised":h.text().contains("agent:endpoint"),"webmcpHint":regex::Regex::new("(?i)webmcp|modelContext")?.is_match(&h.text())});
         let server = h.header("server").to_ascii_lowercase();
         let mut detected = Vec::new();
         if h.headers.contains_key("cf-ray") || server.contains("cloudflare") {
@@ -779,5 +779,67 @@ mod tests {
         }
         let end = Instant::now() + Duration::from_millis(100);
         assert!(bounded_until(Drip, end).is_err());
+    }
+    #[test]
+    fn media_type_comparison_ignores_case_and_rejects_suffixes() {
+        assert!(reply(200, "TEXT/MARKDOWN", "# Hi").is_media_type("text/markdown"));
+        assert!(reply(200, "TEXT/HTML", "<p>Hi</p>").is_media_type("text/html"));
+        assert!(
+            reply(200, " text/markdown ; charset=utf-8 ", "# Hi").is_media_type("text/markdown")
+        );
+        assert!(!reply(200, "text/markdown-extra", "# Hi").is_media_type("text/markdown"));
+        assert!(!reply(200, "text/html5", "<p>Hi</p>").is_media_type("text/html"));
+        assert!(!reply(200, "", "# Hi").is_media_type("text/markdown"));
+    }
+    #[test]
+    fn page_checks_complete_media_type_case_insensitively() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let serve = |md_ct: &'static str, html_ct: &'static str| -> Value {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = std::thread::spawn(move || {
+                for _ in 0..3 {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut accept = String::new();
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("accept")
+                        {
+                            accept = v.trim().to_owned();
+                        }
+                    }
+                    let (ct, body) = if accept == "text/markdown" {
+                        (md_ct, "# Hello\n")
+                    } else {
+                        (html_ct, "<!doctype html><p>Hello</p>")
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nVary: Accept\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(resp.as_bytes()).unwrap();
+                }
+            });
+            let target = Url::parse(&format!("http://{addr}/")).unwrap();
+            let audit = open(&target).unwrap();
+            let page = audit.page("/").unwrap();
+            handle.join().unwrap();
+            page
+        };
+
+        let upper = serve("TEXT/MARKDOWN; charset=utf-8", "TEXT/HTML");
+        assert_eq!(upper["markdown"], json!(true));
+        assert_eq!(upper["htmlRestored"], json!(true));
+
+        let suffix = serve("text/markdown-extra", "text/html-extra");
+        assert_eq!(suffix["markdown"], json!(false));
+        assert_eq!(suffix["htmlRestored"], json!(false));
     }
 }
