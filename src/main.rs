@@ -158,6 +158,83 @@ fn header_policies(replies: &[(&str, &Reply)]) -> Vec<Value> {
     }
     found
 }
+/// Extracts the target URI of the first RFC 8288 Link entry with
+/// `rel="alternate"` and `type="text/markdown"`, regardless of parameter order.
+fn markdown_alternate(header: &str) -> Option<&str> {
+    for entry in split_link_parts(header, ',') {
+        let entry = entry.trim();
+        let Some(rest) = entry.strip_prefix('<') else {
+            continue;
+        };
+        let Some((target, params)) = rest.split_once('>') else {
+            continue;
+        };
+        let target = target.trim();
+        if target.is_empty() {
+            continue;
+        }
+        let mut has_alternate = false;
+        let mut is_markdown = false;
+        for param in split_link_parts(params, ';') {
+            let Some((name, raw_val)) = param.split_once('=') else {
+                continue;
+            };
+            let name = name.trim();
+            let val = raw_val.trim();
+            let val = val
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(val)
+                .trim();
+            if name.eq_ignore_ascii_case("rel")
+                && val
+                    .split_ascii_whitespace()
+                    .any(|token| token.eq_ignore_ascii_case("alternate"))
+            {
+                has_alternate = true;
+            } else if name.eq_ignore_ascii_case("type")
+                && val
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("text/markdown")
+            {
+                is_markdown = true;
+            }
+        }
+        if has_alternate && is_markdown {
+            return Some(target);
+        }
+    }
+    None
+}
+fn split_link_parts(input: &str, sep: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut in_angle = false;
+    let mut escaped = false;
+    for (i, ch) in input.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' if !in_angle => in_quotes = !in_quotes,
+            '<' if !in_quotes => in_angle = true,
+            '>' if !in_quotes => in_angle = false,
+            c if c == sep && !in_quotes && !in_angle => {
+                parts.push(&input[start..i]);
+                start = i + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&input[start..]);
+    parts
+}
 /// The tool's own machine, where a site is developed under its public name.
 fn is_local(base: &Url) -> bool {
     matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
@@ -286,8 +363,6 @@ impl Audit {
         let h = self.read(path, "text/html", None)?;
         let m = self.read(path, "text/markdown", None)?;
         let again = self.read(path, "text/html,text/markdown;q=0", None)?;
-        let pat =
-            regex::Regex::new(r#"(?i)<([^>]+)>;\s*rel="?alternate"?;\s*type="?text/markdown"#)?;
         let mut info = json!({"status":[h.status,m.status,again.status],"types":[h.mime(),m.mime(),again.mime()],"htmlRestored":again.is_media_type("text/html"),"markdown":m.status==200 && m.is_media_type("text/markdown") && !m.html(),"varies":m.varies_by_accept(),"htmlVaries":h.varies_by_accept() && again.varies_by_accept(),"alternateMatches":false,"searchAdvertised":h.text().contains("agent:endpoint"),"webmcpHint":regex::Regex::new("(?i)webmcp|modelContext")?.is_match(&h.text())});
         let server = h.header("server").to_ascii_lowercase();
         let mut detected = Vec::new();
@@ -320,8 +395,7 @@ impl Audit {
             info["policies"] = json!(policies);
         }
         for link in m.headers.get_all("link") {
-            if let Some(c) = pat.captures(link.to_str().unwrap_or_default()) {
-                let alt = &c[1];
+            if let Some(alt) = markdown_alternate(link.to_str().unwrap_or_default()) {
                 info["alternate"] = json!(alt);
                 if let Ok(alt_url) = resolve(&page_url, alt) {
                     let a = self.read(alt_url.as_str(), "*/*", None)?;
@@ -1039,5 +1113,95 @@ mod tests {
         let root_rel = check("/docs/", "/guide.md", "/guide.md");
         assert_eq!(root_rel["alternate"], json!("/guide.md"));
         assert_eq!(root_rel["alternateMatches"], json!(true));
+    }
+    #[test]
+    fn link_header_detects_markdown_alternate_regardless_of_param_order() {
+        assert_eq!(
+            markdown_alternate(r#"</file.md>; rel="alternate"; type="text/markdown""#),
+            Some("/file.md")
+        );
+        assert_eq!(
+            markdown_alternate(r#"</file.md>; type="text/markdown"; rel="alternate""#),
+            Some("/file.md")
+        );
+        assert_eq!(
+            markdown_alternate(
+                r#"</other>; title="a, b"; rel="canonical", </file.md>; type="text/markdown; charset=utf-8"; title="Markdown"; rel="alternate""#
+            ),
+            Some("/file.md")
+        );
+        assert_eq!(
+            markdown_alternate(r#"</file.md>; type="text/markdown-extra"; rel="alternate""#),
+            None
+        );
+        assert_eq!(
+            markdown_alternate(r#"</file.md>; type="text/markdown"; rel="canonical""#),
+            None
+        );
+    }
+    #[test]
+    fn page_matches_alternate_markdown_for_both_link_param_orders() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let check = |link_header: &'static str| -> Value {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = std::thread::spawn(move || {
+                for _ in 0..4 {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut req_line = String::new();
+                    reader.read_line(&mut req_line).unwrap();
+                    let path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                    let mut accept = String::new();
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("accept")
+                        {
+                            accept = v.trim().to_owned();
+                        }
+                    }
+                    let resp = if path == "/file.md" {
+                        let body = "# Hello\n";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else if accept == "text/markdown" {
+                        let body = "# Hello\n";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\nVary: Accept\r\nLink: {link_header}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        let body = "<!doctype html><p>Hello</p>";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nVary: Accept\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    stream.write_all(resp.as_bytes()).unwrap();
+                }
+            });
+            let target = Url::parse(&format!("http://{addr}/")).unwrap();
+            let audit = open(&target).unwrap();
+            let page = audit.page("/").unwrap();
+            handle.join().unwrap();
+            page
+        };
+
+        for header in [
+            r#"</file.md>; rel="alternate"; type="text/markdown""#,
+            r#"</file.md>; type="text/markdown"; rel="alternate""#,
+        ] {
+            let page = check(header);
+            assert_eq!(page["alternate"], json!("/file.md"), "{header}");
+            assert_eq!(page["alternateMatches"], json!(true), "{header}");
+        }
     }
 }
