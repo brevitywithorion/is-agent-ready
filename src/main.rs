@@ -398,8 +398,19 @@ impl Audit {
             if let Some(alt) = markdown_alternate(link.to_str().unwrap_or_default()) {
                 info["alternate"] = json!(alt);
                 if let Ok(alt_url) = resolve(&page_url, alt) {
-                    let a = self.read(alt_url.as_str(), "*/*", None)?;
-                    info["alternateMatches"] = json!(a.status == 200 && a.body == m.body)
+                    let followed = discovery::follow(&self.base, alt_url.as_str(), |url| {
+                        self.read(url.as_str(), "*/*", None)
+                    })?;
+                    if !followed.hops.is_empty() {
+                        info["alternateResolvedPath"] = json!(followed.url.path());
+                        info["alternateRedirects"] = json!(followed.hops.len());
+                    }
+                    if let Some(stop) = followed.stop {
+                        info["alternateNotFollowed"] = json!(stop);
+                    } else {
+                        info["alternateMatches"] =
+                            json!(followed.reply.status == 200 && followed.reply.body == m.body);
+                    }
                 }
                 break;
             }
@@ -1203,5 +1214,80 @@ mod tests {
             assert_eq!(page["alternate"], json!("/file.md"), "{header}");
             assert_eq!(page["alternateMatches"], json!(true), "{header}");
         }
+    }
+    #[test]
+    fn alternate_markdown_follows_same_origin_redirects_and_reports_blocked_redirects() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let check = |location: &'static str, expected_reqs: usize| -> Value {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = std::thread::spawn(move || {
+                for _ in 0..expected_reqs {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut req_line = String::new();
+                    reader.read_line(&mut req_line).unwrap();
+                    let req_path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                    let mut accept = String::new();
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("accept")
+                        {
+                            accept = v.trim().to_owned();
+                        }
+                    }
+                    let resp = if req_path == "/file.md" {
+                        format!(
+                            "HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                    } else if req_path == "/real.md" {
+                        let body = "# Hello\n";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else if accept == "text/markdown" {
+                        let body = "# Hello\n";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\nVary: Accept\r\nLink: </file.md>; rel=\"alternate\"; type=\"text/markdown\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        let body = "<!doctype html><p>Hello</p>";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nVary: Accept\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    stream.write_all(resp.as_bytes()).unwrap();
+                }
+            });
+            let target = Url::parse(&format!("http://{addr}/")).unwrap();
+            let audit = open(&target).unwrap();
+            let page = audit.page("/").unwrap();
+            handle.join().unwrap();
+            page
+        };
+
+        let ok_redirect = check("/real.md", 5);
+        assert_eq!(ok_redirect["alternateMatches"], json!(true));
+        assert_eq!(ok_redirect["alternateResolvedPath"], json!("/real.md"));
+        assert_eq!(ok_redirect["alternateRedirects"], json!(1));
+        assert!(ok_redirect["alternateNotFollowed"].is_null());
+
+        let cross_origin = check("https://other.example/real.md", 4);
+        assert_eq!(cross_origin["alternateMatches"], json!(false));
+        assert!(
+            cross_origin["alternateNotFollowed"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("same-origin")
+        );
     }
 }
