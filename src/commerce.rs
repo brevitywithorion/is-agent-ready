@@ -180,7 +180,7 @@ impl Audit {
         let mut found = false;
         for path in paths {
             let r = self.read(path, "text/html", None)?;
-            if r.status != 200 || !r.mime().starts_with("text/html") {
+            if r.status != 200 || !r.is_media_type("text/html") {
                 notes.push(format!(
                     "{path} was not read for offers: HTTP {}, {}",
                     r.status,

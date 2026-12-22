@@ -1,6 +1,6 @@
 # Is Agent Ready
 
-Check what an AI agent can discover on a website. Run the Rust CLI with Node.js 18+ on macOS or glibc Linux (x64 and arm64), or Windows x64. The package includes the native binaries.
+Make your website agent-ready. Check what an AI agent can discover on it with the Rust CLI. Run it with Node.js 18+ on macOS or glibc Linux (x64 and arm64), or Windows x64. The package includes the native binaries.
 
 ```sh
 npx @erkamyaman/is-agent-ready audit https://example.com --level 5

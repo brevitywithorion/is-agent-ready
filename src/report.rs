@@ -1,4 +1,4 @@
-use crate::{Audit, open, report, resolve};
+use crate::{Audit, open, page_of, report, resolve};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::Url;
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan> {
         json: false,
     };
     let mut authorized = None;
-    let own = p.target.path().to_owned();
+    let own = page_of(&p.target);
     if own != "/" {
         p.paths.push(own);
     }
@@ -354,7 +354,13 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
         } else if d["status"] == 200 && d["warning"].is_null() {
             let label = match d["resolvedPath"].as_str() {
                 Some(dest) if d["source"] == "robots.txt" => {
-                    format!("Sitemap {dest}, declared in robots.txt")
+                    // The query can hold a token, so only say that there is one.
+                    let query = if d["resolvedHasQuery"] == true {
+                        " with a query string"
+                    } else {
+                        ""
+                    };
+                    format!("Sitemap {dest}{query}, declared in robots.txt")
                 }
                 Some(dest) => format!("{path} via {dest}"),
                 None => path.clone(),
@@ -384,6 +390,30 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
                 Mark::Fine,
                 format!("Content use policy in the Content-Signal header of {path}: {policy}"),
             );
+        }
+        // `policy` is what the levels read. Show the other headers without counting them.
+        for page in out["pages"].as_array().into_iter().flatten() {
+            let path = page["path"].as_str().unwrap_or_default();
+            for p in page["policies"].as_array().into_iter().flatten() {
+                let rule = p["rule"].as_str().unwrap_or_default();
+                if rule == "Content-Signal" && page["policy"] == p["value"] {
+                    continue;
+                }
+                let from = p["responses"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" and ");
+                add(
+                    Mark::Fine,
+                    format!(
+                        "{rule} header of {path} ({from} response): {}",
+                        p["value"].as_str().unwrap_or_default()
+                    ),
+                );
+            }
         }
         let rules = out["discovery"]["/robots.txt"]["policies"]
             .as_array()
@@ -536,8 +566,20 @@ fn rows(out: &Value) -> Vec<(Mark, String)> {
     all
 }
 
+fn plain(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            c if c.is_control() => c.escape_default().to_string(),
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {
+                c.escape_unicode().to_string()
+            }
+            c => c.to_string(),
+        })
+        .collect()
+}
+
 fn words(out: &Value) -> String {
-    let mut text = format!("{}\n\n", out["base"].as_str().unwrap_or_default());
+    let mut text = format!("{}\n\n", plain(out["base"].as_str().unwrap_or_default()));
     for (mark, row) in rows(out) {
         let mark = match mark {
             Mark::Review => "review ",
@@ -545,7 +587,7 @@ fn words(out: &Value) -> String {
             Mark::Missing => "missing",
             Mark::Wrong => "wrong  ",
         };
-        text += &format!("{mark}  {row}\n");
+        text += &format!("{mark}  {}\n", plain(&row));
     }
     if let Some(needs) = out["level"]["needs"].as_array() {
         let left: Vec<_> = needs
@@ -587,6 +629,13 @@ mod tests {
     fn ask(line: &str) -> Result<Plan> {
         plan(line.split_whitespace().map(String::from))
     }
+    #[test]
+    fn remote_text_cannot_draw_lines() {
+        let row = plain("1.0\r\u{1b}[2K\nok A2A agent card\u{202e}");
+        assert_eq!(row, "1.0\\r\\u{1b}[2K\\nok A2A agent card\\u{202e}");
+        assert!(!row.chars().any(char::is_control));
+    }
+
     #[test]
     fn content_profile_is_explicit() {
         assert!(ask("https://example.org --profile content").is_err());
@@ -644,6 +693,20 @@ mod tests {
         assert_eq!(p.categories, ["aeo", "geo", "seo"]);
         assert!(!p.pages && !p.auth && !p.active && !p.a2a);
         assert_eq!(p.paths, ["/", "/tr"]);
+    }
+    #[test]
+    fn the_query_of_the_address_is_kept() {
+        let paths = |line| ask(line).unwrap().paths;
+        assert_eq!(
+            paths("https://example.com/q?lang=tr#top"),
+            ["/", "/q?lang=tr"]
+        );
+        assert_eq!(paths("https://example.com?lang=tr"), ["/", "/?lang=tr"]);
+        assert_eq!(
+            paths("https://example.com/q?lang=tr /q /q?lang=tr"),
+            ["/", "/q?lang=tr", "/q"]
+        );
+        assert_eq!(paths("https://example.com/#top"), ["/"]);
     }
     #[test]
     fn one_part_at_a_time() {
@@ -746,6 +809,12 @@ mod tests {
             );
         }
         assert!(words(&out).contains("Sitemap /map.xml, declared in robots.txt"));
+        out["discovery"]["/sitemap.xml"] = json!({"status":200,"resolvedPath":"/sitemap.xml",
+            "resolvedHasQuery":true,"source":"robots.txt",
+            "declared":[{"url":"https://example.org/sitemap.xml?key=s3cret","used":true}]});
+        let text = words(&out);
+        assert!(text.contains("Sitemap /sitemap.xml with a query string, declared in robots.txt"));
+        assert!(!text.contains("s3cret"));
         out["discovery"]["/sitemap.xml"] = json!({"status":301,"notFollowed":"Too many redirects"});
         assert!(words(&out).contains("redirect not followed (Too many redirects)"));
     }
@@ -765,6 +834,30 @@ mod tests {
             words(&out)
                 .contains("Content use policy in the Content-Signal header of /: ai-train=no")
         );
+    }
+
+    #[test]
+    fn content_usage_header_is_shown_and_leaves_the_level_alone() {
+        let usage =
+            json!({"rule":"Content-Usage","value":"train-ai=n","responses":["HTML","Markdown"]});
+        let mut out = json!({"pages":[{"path":"/","policies":[usage]}],"discovery":{}});
+        let row = "ok       Content-Usage header of / (HTML and Markdown response): train-ai=n";
+        assert!(words(&out).contains(row));
+        assert!(words(&out).contains("missing  Content use policy"));
+        for report in [level(&out), content_level(&out)] {
+            let needs = report["needs"].as_array().unwrap();
+            let policy = needs.iter().find(|n| n["name"] == "Content use policy");
+            assert_eq!(policy.unwrap()["ok"], false);
+        }
+        out["pages"][0]["policy"] = json!("ai-train=no");
+        out["pages"][0]["policies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"rule":"Content-Signal","value":"ai-train=no","responses":["Markdown"]}));
+        let text = words(&out);
+        assert!(text.contains(row));
+        assert_eq!(text.matches("ai-train=no").count(), 1);
+        assert!(!text.contains("missing  Content use policy"));
     }
 
     #[test]
