@@ -144,6 +144,16 @@ fn resolve(base: &Url, path: &str) -> Result<Url> {
     );
     Ok(u)
 }
+/// The page an address names: its path and query, without the fragment.
+/// A path that starts with `//` gets a `/.` in front, or it would name another host.
+fn page_of(url: &Url) -> String {
+    let path = url.path();
+    let dot = if path.starts_with("//") { "/." } else { "" };
+    match url.query() {
+        Some(query) => format!("{dot}{path}?{query}"),
+        None => format!("{dot}{path}"),
+    }
+}
 fn pause(headers: &HeaderMap) -> Option<Duration> {
     let seconds = headers
         .get("retry-after")?
@@ -538,7 +548,7 @@ fn asked(args: impl IntoIterator<Item = String>) -> Result<Asked> {
         dns: false,
         research: false,
     };
-    for arg in std::iter::once(a.target.path().to_owned()).chain(args) {
+    for arg in std::iter::once(page_of(&a.target)).chain(args) {
         match arg.as_str() {
             "--mcp" => a.mcp = true,
             "--dns" => a.dns = true,
@@ -709,7 +719,11 @@ mod tests {
         ] {
             assert!(resolve(&base, p).is_err())
         }
-        assert!(resolve(&base, "/talks/").is_ok())
+        assert!(resolve(&base, "/talks/").is_ok());
+        for address in ["https://example.com//a?x=1", "https://example.com/a?x=1"] {
+            let address = Url::parse(address).unwrap();
+            assert_eq!(resolve(&address, &page_of(&address)).unwrap(), address);
+        }
     }
     #[test]
     fn research_rejects_unlisted_origins_before_fetching() {
@@ -793,6 +807,8 @@ mod tests {
         let a = ask("https://example.com/docs /docs /blog --research").unwrap();
         assert_eq!(a.paths, ["/", "/docs", "/blog"]);
         assert!(a.mcp && a.research && !a.dns);
+        let a = ask("https://example.com/q?lang=tr#top /q /q?lang=tr").unwrap();
+        assert_eq!(a.paths, ["/", "/q?lang=tr", "/q"]);
         assert!(ask("https://example.com --msp").is_err());
         assert!(ask("example.com").is_err());
         assert!(ask("").is_err());
