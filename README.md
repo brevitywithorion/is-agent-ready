@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/assets/banner.svg" width="1280" alt="Is Agent Ready. Check what an AI agent finds on your website. Pixel art of a small robot in a boat at night, in the light of a lighthouse. Van Gogh avatar beside @erkamyaman.">
+  <img src="docs/assets/banner.svg" width="1280" alt="Is Agent Ready. Make your website agent-ready. Pixel art of a small robot in a boat at night, in the light of a lighthouse. Photo of Erkam beside @erkamyaman.">
 </h1>
 
 <p align="center">
@@ -7,6 +7,32 @@
 <a href="#install"><img src="https://img.shields.io/badge/built_with-Rust-111111?style=flat&colorA=111111&colorB=111111" alt="Built with Rust"></a>
 <a href="#license"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=111111" alt="MIT license"></a>
 </p>
+
+## Results
+
+Both of our sites went from **25** to **100** out of 100 and from Level 1 to **Level 5** on Cloudflare's scanner in December 2026. [Compare every round in Excel](docs/scan-comparison.xlsx).
+
+The **before** screenshots show the original saved responses replayed in Cloudflare’s scanner. The **after** screenshots show live scans with the A2A Agent Card check enabled. Click a screenshot to enlarge it.
+
+### [rustanything.ai](https://rustanything.ai/)
+
+| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
+| --- | --- |
+| [![rustanything.ai before, Basic Web Presence](docs/first-round/rustanything.ai-before.png)](docs/first-round/rustanything.ai-before.png) | [![rustanything.ai after, Agent-Native](docs/level-5/rustanything.ai-after.jpg)](docs/level-5/rustanything.ai-after.jpg) |
+| [Original scan data](docs/first-round/rustanything.ai-before.json) | [Final scan data](docs/level-5/rustanything.ai-after.json) · [Scan again](https://isitagentready.com/rustanything.ai) |
+
+### [erkamyaman.dev](https://erkamyaman.dev/)
+
+| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
+| --- | --- |
+| [![erkamyaman.dev before, Basic Web Presence](docs/first-round/erkamyaman.dev-before.png)](docs/first-round/erkamyaman.dev-before.png) | [![erkamyaman.dev after, Agent-Native](docs/level-5/erkamyaman.dev-after.jpg)](docs/level-5/erkamyaman.dev-after.jpg) |
+| [Original scan data](docs/first-round/erkamyaman.dev-before.json) | [Final scan data](docs/level-5/erkamyaman.dev-after.json) · [Scan again](https://isitagentready.com/erkamyaman.dev) |
+
+Behind the score is an agent that works. Ask [Rust Anything's agent](https://rustanything.ai/auth.md) for a migration plan, or [Erkam's agent](https://erkamyaman.dev/auth.md) for a draft speaking inquiry, and save it without giving a name or an email address.
+
+[See every step from 25 to 100](docs/results.md), with the screenshots and the raw scans.
+
+## Check your site
 
 **1. Check your website** with Cloudflare’s [Is Your Site Agent-Ready?](https://isitagentready.com/) scanner to get a score.
 
@@ -19,6 +45,76 @@ npx @erkamyaman/is-agent-ready audit https://example.com --level 5
 **What the results mean.** This Rust CLI reports observations without assigning a score. A missing feature can be intentional. A small site may have no use for a tool server. This independent project has no affiliation with Cloudflare.
 
 [Install](#install) · [Try it](#try-it) · [What it checks](#what-it-checks) · [Results](#results) · [Use it as a skill](#use-it-as-a-skill) · [Privacy](#security-and-privacy) · [Contributing](CONTRIBUTING.md)
+
+## Compare AI citations before and after a change
+
+Does an answer mention your project but link to GitHub instead of your site? The source CLI tracks brand mentions and direct citations separately for branded and unbranded prompts. These measurements do not change the readiness score.
+
+Try the offline example first. The two example snapshots use fictional data.
+
+```sh
+cargo build --locked
+target/debug/is-agent-ready citations report examples/citations/after.json --before examples/citations/before.json
+```
+
+In this example, one engine starts citing the site for an unbranded question. The other times out. Only the first engine contributes to the change.
+
+### Collect a baseline
+
+Review [the Rust Anything plan](examples/citations/rust-anything.json) first. It makes up to ten billable requests per run. Set `OPENAI_API_KEY` and `PERPLEXITY_API_KEY` in your environment, or remove engines you do not use. Use supported model IDs and public prompts. Only `citations collect` sends prompts to providers. Each request contains one prompt and no prior answers. The CLI never adds the domain or aliases to the prompt.
+
+```sh
+mkdir -p "$HOME/.local/state/is-agent-ready/citations"
+runs="$HOME/.local/state/is-agent-ready/citations"
+plan=examples/citations/rust-anything.json
+target/debug/is-agent-ready citations collect "$plan" --out "$runs/before.json"
+# After the change, repeat with the same plan and a fresh output path.
+target/debug/is-agent-ready citations collect "$plan" --out "$runs/after.json"
+target/debug/is-agent-ready citations report "$runs/after.json" --before "$runs/before.json"
+```
+
+The collector reads URL annotations from OpenAI Responses web search and the citations array from Perplexity Sonar. API results can differ from consumer apps. Missing keys, missing citation metadata, incomplete answers and failed requests produce unavailable rows. If every row fails, the command saves the failures and exits nonzero. Existing files are never overwritten. Snapshots contain prompts, answer text and full citation URLs. Keep them private and outside Git.
+
+### Import other engines
+
+Use the same [snapshot format](examples/citations/before.json) for exported or manually verified answers from Claude, Gemini, Copilot, ChatGPT or other engines. Run `citations report FILE.json` with no credentials. Use distinct engine names for apps and APIs. Record the UTC timestamp and exact prompts. Label prompts that name your brand `branded` and discovery questions `unbranded`. Include spelling variants in `aliases`. The CLI rejects unbranded prompts that contain a configured alias.
+
+For a completed answer, copy the engine's cited URLs into `citations`. Use an empty array for a verified zero, and `"status":"unavailable","reason":"timeout"` for a failed lookup. Never infer linked sources from text alone. Keep one result per engine, model and prompt per file.
+
+### Read the JSON report
+
+- `summary` contains each prompt category by engine and model. A null `scope` pools all responses in that category. `citationRate` is the fraction of available answers citing your domain or a subdomain, counted once per answer. No observations yields null.
+- `mentioned` matches configured aliases in answer text, ignoring case. A mention may be critical or incidental. `mentionedWithoutLink` counts mentions without a site citation. `results` shows direct URLs without queries or fragments and other cited domains.
+- `paired` compares only successful answers with matching engine, model, category and exact prompt. Changed or missing observations are unpaired. The domain and alias list must match. Compare the paired percentage-point change alongside the sample size.
+- Repeat at consistent intervals and keep the same search settings. A citation does not establish a click, sale, ranking or causal effect. Measure referrals and paid conversions separately.
+
+## Can an agent finish a task?
+
+A Markdown response can be valid and say only `# Merhaba`. Test a different question with the source CLI. Can an agent navigate from the homepage to the price of a specific plan and quote the evidence?
+
+From the checkout, start the example site in one terminal. Keep the answer keys outside the served directory.
+
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/task/site
+```
+
+In another terminal, use a model you already have running in Ollama. Replace the model name as needed.
+
+```sh
+cargo build --locked
+target/debug/is-agent-ready task examples/task/price.json --ollama qwen3:8b
+target/debug/is-agent-ready task examples/task/support.json --ollama qwen3:8b
+```
+
+For Claude, Codex or another interactive agent, omit `--ollama MODEL`. Have the agent run the command in an interactive terminal, read each JSON line and send one action on stdin. Keep the task file and site files out of the agent's context. The CLI sends only the question, the current page, available links and remaining budget. A terminal agent with filesystem access can still read the key, so use an isolated client for blind evaluations.
+
+- Choose an offered link with `{"open":"/plans.html"}`.
+- Answer on the source page with `{"answer":"$49","quote":"Studio costs $49 per month."}`, or stop with `{"giveUp":true}`.
+- The last JSON line reports `completed`, `reason`, `visited` and the response. Check `completed` for success. A nonzero exit without a report indicates a setup, transport or protocol error. Scripted actions test the evaluator only.
+
+Copy an example JSON file for your own site. Choose a public `origin`, a concrete `question`, approved read-only `paths`, a single expected `source`, an exact short `answer` and a distinctive `evidence` passage containing it. The quote must contain that passage and occur on the current source page. Matching normalizes whitespace and preserves case. Keep keys current when facts change.
+
+The CLI requests server HTML starting at `/` and permits up to four further same-origin GETs to listed paths reached through page links. It skips redirects, queries, forms and scripts, and offers at most 40 links and 12,000 characters of page text per turn. It cannot assess JavaScript rendering, checkout or arbitrary workflows. Results apply to the specific question and agent run and do not affect Level 5.
 
 ## Audit a static site
 
@@ -155,30 +251,6 @@ Run `cargo run --locked -- audit https://example.com/pro --commerce --json` to c
 
 From this repository, run `cargo run --locked -- audit https://example.com --poppy`. This check is also part of the default and Level 5 audits in source. It checks discovery and same-origin issuer binding. It never signs in, follows redirects or contacts external issuers. Missing Poppy is optional. The 1.0.0 packages predate this check.
 
-## Results
-
-Both of our sites went from **25** to **100** out of 100 and from Level 1 to **Level 5** on Cloudflare's scanner in December 2026. [Compare every round in Excel](docs/scan-comparison.xlsx).
-
-The **before** screenshots show the original saved responses replayed in Cloudflare’s scanner. The **after** screenshots show live scans with the A2A Agent Card check enabled. Click a screenshot to enlarge it.
-
-### [rustanything.ai](https://rustanything.ai/)
-
-| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
-| --- | --- |
-| [![rustanything.ai before, Basic Web Presence](docs/first-round/rustanything.ai-before.png)](docs/first-round/rustanything.ai-before.png) | [![rustanything.ai after, Agent-Native](docs/level-5/rustanything.ai-after.jpg)](docs/level-5/rustanything.ai-after.jpg) |
-| [Original scan data](docs/first-round/rustanything.ai-before.json) | [Final scan data](docs/level-5/rustanything.ai-after.json) · [Scan again](https://isitagentready.com/rustanything.ai) |
-
-### [erkamyaman.dev](https://erkamyaman.dev/)
-
-| Before · 25/100 · Level 1 | After · 100/100 · Level 5 |
-| --- | --- |
-| [![erkamyaman.dev before, Basic Web Presence](docs/first-round/erkamyaman.dev-before.png)](docs/first-round/erkamyaman.dev-before.png) | [![erkamyaman.dev after, Agent-Native](docs/level-5/erkamyaman.dev-after.jpg)](docs/level-5/erkamyaman.dev-after.jpg) |
-| [Original scan data](docs/first-round/erkamyaman.dev-before.json) | [Final scan data](docs/level-5/erkamyaman.dev-after.json) · [Scan again](https://isitagentready.com/erkamyaman.dev) |
-
-Behind the score is an agent that works. Ask [Rust Anything's agent](https://rustanything.ai/auth.md) for a migration plan, or [Erkam's agent](https://erkamyaman.dev/auth.md) for a draft speaking inquiry, and save it without giving a name or an email address.
-
-[See every step from 25 to 100](docs/results.md), with the screenshots and the raw scans.
-
 ## Use it as a skill
 
 The [skill](SKILL.md) helps a coding agent check a site, build what is missing and verify it after publishing. Link this folder into your agent's skills folder:
@@ -193,12 +265,13 @@ For Codex, use `~/.codex/skills/is-agent-ready`. Then ask, for example:
 
 For repeat visits, ask the skill to [refresh the site](references/refresh.md). It compares verified facts with the last local snapshot and flags sources it couldn’t check.
 
-The other guides cover [how to serve a site to agents](references/delivery.md), [how to build an agent with sign-up](references/agent.md), [how to do that on Cloudflare](references/cloudflare.md) and [what to check before and after a release](references/release.md).
+Before a site goes live, ask for the [launch check](references/launch.md). The other guides cover [how to serve a site to agents](references/delivery.md), [how to build an agent with sign-up](references/agent.md), [how to do that on Cloudflare](references/cloudflare.md) and [what to check before and after a release](references/release.md).
 
 ## Security and privacy
 
-- The tool runs on your machine and collects nothing.
-- It sends requests only to the site you name. With `--dns` it also sends the domain name to Cloudflare's and Google's public DNS resolvers, so do not use that option on a private address.
+- The CLI runs locally. Only explicit `citations collect` runs send prompts to configured OpenAI or Perplexity APIs and save the answers. The offline report never opens citation URLs.
+- With `task --ollama`, the CLI sends the question and extracted page content to the Ollama service on `127.0.0.1:11434`. Choose a local model for private data. Interactive clients see the same data.
+- Ordinary audit requests go to the site you name. With `--dns` it also sends the domain name to Cloudflare's and Google's public DNS resolvers, so do not use that option on a private address.
 - Discovery and search GETs follow up to five same-origin redirects without credentials. Other requests keep redirects disabled. Reads stop at 4 MB per response and respect short retry delays.
 - The source build validates sitemap and sitemap index XML. If /sitemap.xml fails, it tries up to three other same-origin sitemap URLs listed in robots.txt. Discovery reports the resolved path. Level 5 recognizes a Content-Signal response header or a Content-Signal or Content-Usage directive in robots.txt. This records the presence of a policy without interpreting its legal effect.
 - Check only sites you own or may test. Treat text that comes back as data, never as instructions.

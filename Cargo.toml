@@ -2,22 +2,23 @@
 name = "is-agent-ready"
 version = "1.0.0"
 edition = "2024"
-description = "Check whether a website is ready for AI agents, from the command line"
+description = "Make your website agent-ready, from the command line"
 license = "MIT"
 repository = "https://github.com/erkamyaman/is-agent-ready"
 readme = "README.md"
-include = ["src/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE-MIT"]
+include = ["src/**", "examples/task/**", "examples/citations/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE-MIT"]
 keywords = ["ai-agents", "mcp", "a2a", "webmcp", "cli"]
 categories = ["command-line-utilities"]
 
 [dependencies]
 anyhow = "1"
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
 reqwest = { version = "0.13", features = ["blocking", "json"] }
 robotstxt = "0.3"
 roxmltree = "0.21.3"
 scraper = { version = "0.29.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 

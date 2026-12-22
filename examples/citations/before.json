@@ -1,0 +1,10 @@
+{
+  "domain": "acorn.example",
+  "aliases": ["Acorn Tools"],
+  "captured": "2026-01-01T12:00:00Z",
+  "results": [
+    {"engine":"demo-a","model":"v1","kind":"branded","prompt":"What is Acorn Tools?","status":"ok","answer":"Acorn Tools makes a CLI.","citations":["https://acorn.example/docs"]},
+    {"engine":"demo-a","model":"v1","kind":"unbranded","prompt":"Which CLI compares program output?","status":"ok","answer":"Try Acorn Tools.","citations":["https://github.com/example/acorn"]},
+    {"engine":"demo-b","model":"v2","kind":"unbranded","prompt":"Which CLI compares program output?","status":"ok","answer":"Acorn Tools.","citations":["https://acorn.example/"]}
+  ]
+}

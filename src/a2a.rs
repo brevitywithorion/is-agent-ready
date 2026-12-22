@@ -145,6 +145,11 @@ pub fn secret(text: &str) -> bool {
 /// MCP tools whose words appear in no skill. A hint for a person, not a mistake by itself.
 fn unmatched(tools: &Value, skills: &Value) -> Vec<String> {
     let text = skills.to_string().to_lowercase();
+    let words: std::collections::HashSet<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .flat_map(|w| [w, w.trim_end_matches('s')])
+        .collect();
     names(tools, "name")
         .into_iter()
         .filter(|tool| {
@@ -153,7 +158,7 @@ fn unmatched(tools: &Value, skills: &Value) -> Vec<String> {
                 .filter(|w| {
                     w.len() > 2 && !["get", "list", "search", "find", "read", "info"].contains(w)
                 })
-                .any(|w| text.contains(w.trim_end_matches('s')))
+                .any(|w| words.contains(w.trim_end_matches('s')))
         })
         .map(String::from)
         .collect()

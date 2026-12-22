@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add a launch guide to the skill: what stops a launch, checks across many pages, PageSpeed, Ahrefs, Bing Webmaster Tools, IndexNow, Yandex, cookie banners, mail records and legal pages.
+
+- Track branded and unbranded AI citations across engines. Compare matched snapshots offline or collect answers through OpenAI and Perplexity with your own API keys.
+
+- Test whether an interactive agent or an Ollama model can find a fact and quote its source with the opt-in `task` command.
+
 - Static previews respect HTML and Markdown quality weights, verify public skill links locally and fail on blocking audit errors. Discovery retains sitemap queries and validates sign-up declarations and Poppy issuer selection.
 
 - An optional document that answers with another status than 200, an HTML page or a body that is not JSON is now reported as missing, not wrong. This covers Poppy, the agent card, UCP and ACP discovery and the `.json` discovery files, so single-page apps, S3 and redirecting hosts no longer fail the audit. Only a 200 that claims to be JSON and does not parse is wrong.
@@ -16,14 +22,22 @@
 
 - Address #5 with an optional Level 5 content profile, server evidence, Apache previews and tested static hosting examples.
 
+- A static preview that rejects its input no longer leaves an output directory behind, so the same command can run again.
+
 - Follow up to five same-origin redirects for `robots.txt`, the sitemap, `llms.txt` and the `.well-known` files, and list them in the JSON. A redirect to another host is still not followed.
 
 - Accept a sitemap that robots.txt declares with `Sitemap:` when `/sitemap.xml` is not there.
 
+- Say when the sitemap that robots.txt declares was read with a query string, without printing the query. In JSON, `declared` marks the entry that was `used`.
+
 - Read `Content-Signal` and `Content-Usage` rules in robots.txt. Level 5 accepts them as a content use policy, and `audit` says whether the policy came from a header or robots.txt.
+
+- Report `Content-Usage` response headers next to `Content-Signal`, and say whether the HTML or the Markdown response sent them. The Level 5 criteria do not change.
 
 - Validate sitemap XML, including indexes, and report the results of same-origin fallback attempts.
 - Show Cloudflare and Nginx response hints. Add a source-only static preview companion that generates stack-specific changes and repeats the agent audit locally.
+
+- Keep the query of the address you pass, so `audit 'https://example.com/q?lang=tr'` reads that page and not `/q`.
 
 - Add independent Rust audit categories for SEO, AEO and GEO with per-page JSON evidence and advisory findings.
 
